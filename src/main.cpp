@@ -313,7 +313,7 @@ bool PlatformSendKey(int vk, int mods) {
     }
     auto ext = [](int v) {
         return v == VK_INSERT || v == VK_DELETE || v == VK_HOME || v == VK_END || v == VK_PRIOR || v == VK_NEXT || v == VK_LEFT || v == VK_RIGHT || v == VK_UP ||
-               v == VK_DOWN || v == VK_DIVIDE || v == VK_RCONTROL || v == VK_RMENU || v == VK_NUMLOCK;
+               v == VK_DOWN || v == VK_DIVIDE || v == VK_RCONTROL || v == VK_RMENU;
     };
     std::vector<INPUT> in;
     auto key = [&](int v, bool up) {
@@ -324,17 +324,8 @@ bool PlatformSendKey(int vk, int mods) {
         i.ki.dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (ext(v) ? KEYEVENTF_EXTENDEDKEY : 0);
         in.push_back(i);
     };
-    // numpad digits and "." only exist while NumLock is on (off, they turn into Home, End, arrows...)
-    bool numpadDigit = (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) || vk == VK_DECIMAL;
-    bool numLockWasOff = numpadDigit && !(GetKeyState(VK_NUMLOCK) & 1);
+    // the key goes out by its own code (not translated through NumLock), so Num1 stays Num1
     UINT sent = 0;
-    if (numLockWasOff) {
-        key(VK_NUMLOCK, false);
-        key(VK_NUMLOCK, true);
-        sent += SendInput((UINT)in.size(), in.data(), sizeof(INPUT));
-        in.clear();
-        Sleep(30);
-    }
     if (mods & MOD_CONTROL) key(VK_CONTROL, false);
     if (mods & MOD_ALT) key(VK_MENU, false);
     if (mods & MOD_SHIFT) key(VK_SHIFT, false);
@@ -347,15 +338,8 @@ bool PlatformSendKey(int vk, int mods) {
     if (mods & MOD_ALT) key(VK_MENU, true);
     if (mods & MOD_CONTROL) key(VK_CONTROL, true);
     sent += SendInput((UINT)in.size(), in.data(), sizeof(INPUT));
-    if (numLockWasOff) {  // put NumLock back the way it was
-        in.clear();
-        Sleep(30);
-        key(VK_NUMLOCK, false);
-        key(VK_NUMLOCK, true);
-        sent += SendInput((UINT)in.size(), in.data(), sizeof(INPUT));
-    }
     Event("sent key %s (%u events)", HotkeyName(vk, mods).c_str(), sent);
-    Log("sent key %s, %u events%s", HotkeyName(vk, mods).c_str(), sent, numLockWasOff ? " (NumLock turned on for it)" : "");
+    Log("sent key %s, %u events", HotkeyName(vk, mods).c_str(), sent);
     return sent > 0;
 }
 
