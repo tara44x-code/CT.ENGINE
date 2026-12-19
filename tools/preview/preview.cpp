@@ -317,7 +317,7 @@ int main(int argc, char** argv) {
     frames(false, "4-scanner");
     app.screen = Screen::Settings;
     frames(false, "5-settings");
-    for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) if (strstr(w->Name, "##set")) w->Scroll.y = w->ScrollMax.y > 0 ? 330 : 0, w->ScrollTarget.y = 330;
+    for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) if (strstr(w->Name, "##set")) w->Scroll.y = w->ScrollMax.y, w->ScrollTarget.y = 100000;
     frames(false, "5b-settings-lower");
     app.settings.arabic = false;
     app.settings.theme = 1;
