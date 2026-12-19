@@ -279,7 +279,7 @@ void DrawCtCard(float W, float y) {
         name = A->table.fileName;
         char b[160];
         if (A->settings.arabic) snprintf(b, sizeof(b), "%d تفعيلات  ·  %d سكربت", A->table.valueCount, A->table.scriptCount);
-        else snprintf(b, sizeof(b), "%d cheats  ·  %d scripts", A->table.valueCount, A->table.scriptCount);
+        else snprintf(b, sizeof(b), "%d cheats  ·  %d script(s)", A->table.valueCount, A->table.scriptCount);
         sub = b;
     } else {
         name = A->settings.arabic ? "لا يوجد ملف CT" : "No CT file";
@@ -297,6 +297,19 @@ void DrawCtCard(float W, float y) {
     }
 }
 
+std::string TypeLabel(VarType t) {
+    if (!A->settings.arabic) return VarTypeName(t);
+    switch (t) {
+        case VarType::Byte: return "1 بايت";
+        case VarType::Bytes2: return "2 بايت";
+        case VarType::Bytes4: return "4 بايت";
+        case VarType::Bytes8: return "8 بايت";
+        case VarType::Float: return "عشري";
+        case VarType::Double: return "عشري مزدوج";
+        default: return VarTypeName(t);
+    }
+}
+
 std::string EntrySub(size_t i) {
     const CtEntry& e = A->table.entries[i];
     const EntryRuntime& r = A->rt[i];
@@ -308,7 +321,7 @@ std::string EntrySub(size_t i) {
     else if (!r.resolved) s = std::string(ar ? "خطأ: " : "Error: ") + r.error;
     else if (e.active) s = std::string(ar ? "مثبتة على " : "Locked at ") + e.value;
     else s = std::string(ar ? "القيمة الحالية " : "Current ") + (r.current.empty() ? "?" : r.current);
-    return s + "  ·  " + VarTypeName(e.type);
+    return s + "  ·  " + TypeLabel(e.type);
 }
 
 void DrawCheatList(float W, float y, float h) {
@@ -554,21 +567,21 @@ void DrawSettingsScreen(float W, float H) {
     }
     // bubble
     {
-        float h = Sc(186);
+        float h = Sc(222);
         Lane in = section(h);
         TextStart(dl, in, 0, y + Sc(12), A->fontBold, 13, kMuted, A->Tr("الدائرة العائمة", "Floating bubble"));
         TextStart(dl, in, 0, y + Sc(40), A->fontBold, 14, kText, A->Tr("حجم الدائرة", "Bubble size"));
         ImGui::SetCursorScreenPos(ImVec2(in.l, y + Sc(64)));
         ImGui::SetNextItemWidth(in.Width());
         if (ImGui::SliderInt("##bs", &s.bubbleSize, 40, 96, "%d px")) A->settingsDirty = true;
-        TextStart(dl, in, 0, y + Sc(98), A->fontBold, 14, kText, A->Tr("الشفافية", "Opacity"));
-        ImGui::SetCursorScreenPos(ImVec2(in.l, y + Sc(122)));
+        TextStart(dl, in, 0, y + Sc(110), A->fontBold, 14, kText, A->Tr("الشفافية", "Opacity"));
+        ImGui::SetCursorScreenPos(ImVec2(in.l, y + Sc(134)));
         ImGui::SetNextItemWidth(in.Width());
         if (ImGui::SliderInt("##bo", &s.bubbleOpacity, 30, 100, "%d%%")) A->settingsDirty = true;
-        TextStart(dl, in, 0, y + Sc(156), A->fontBold, 14, kText, A->Tr("فتح وإغلاق اللوحة", "Open / close panel"));
+        TextStart(dl, in, 0, y + Sc(188), A->fontBold, 14, kText, A->Tr("فتح وإغلاق اللوحة", "Open / close panel"));
         const char* k = "Insert";
         float kw = TextSize(A->fontBold, Sc(12), k).x + Sc(18);
-        ImVec2 kp(in.End(0, kw), y + Sc(152));
+        ImVec2 kp(in.End(0, kw), y + Sc(184));
         dl->AddRect(kp, ImVec2(kp.x + kw, kp.y + Sc(26)), Hex(Accent()), Sc(8), 0, Sc(1));
         Text(dl, A->fontBold, 12, ImVec2(kp.x + Sc(9), kp.y + Sc(5)), Accent(), k);
         y += h + Sc(12);
@@ -730,7 +743,7 @@ void DrawEditPopup(float W, float H) {
     Lane in{p.x + Sc(16), p.x + sz.x - Sc(16), rtl};
     CtEntry& e = A->table.entries[(size_t)A->editIndex];
     TextStart(dl, in, 0, p.y + Sc(16), A->fontBold, 16, kText, A->Vis(Fit(e.description, A->fontBold, 16, in.Width())));
-    std::string sub = std::string(A->settings.arabic ? "القيمة الجديدة (" : "New value (") + VarTypeName(e.type) + ")";
+    std::string sub = std::string(A->settings.arabic ? "القيمة الجديدة: " : "New value: ") + TypeLabel(e.type);
     TextStart(dl, in, 0, p.y + Sc(44), A->fontRegular, 12.5f, kMuted, A->Vis(sub));
     static int focusFrames = 0;
     if (!ImGui::IsAnyItemActive() && focusFrames < 2) { ImGui::SetKeyboardFocusHere(0); focusFrames++; }
@@ -836,10 +849,16 @@ void UiDrawPanel(App& a) {
     }
     DrawNav(W, H);
     if (modal) ImGui::EndDisabled();
-    if (a.showProcessPicker) DrawProcessPicker(W, H);
-    else if (a.editIndex >= 0) DrawEditPopup(W, H);
-    DrawToast(W, H);
     ImGui::End();
+    if (modal) {  // a separate window so it sits above the panel's scrolling lists
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(W, H));
+        ImGui::Begin("##overlay", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings);
+        if (a.showProcessPicker) DrawProcessPicker(W, H);
+        else DrawEditPopup(W, H);
+        ImGui::End();
+    }
+    DrawToast(W, H);
     ImGui::PopFont();
 }
 

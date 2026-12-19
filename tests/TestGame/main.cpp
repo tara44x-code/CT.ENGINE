@@ -6,7 +6,9 @@
 //   Speed   : 1.0 (float)
 //   Run speed: float behind a pointer chain  [TestGame.exe+data+10] -> +10 -> +C
 //
-// Options:  --expect-money N  --timeout SEC   exit 0 as soon as Money == N (used by automated tests)
+// Options (used by the automated tests):
+//   --expect-money N --report FILE   write "OK" to FILE once Money == N (keeps running)
+//   --timeout SEC                    quit after SEC seconds
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -39,9 +41,12 @@ __declspec(allocate(".ctdata")) volatile GameData g_data = {100, 30, 500, 1.0f, 
 int main(int argc, char** argv) {
     long long expectMoney = -1;
     int timeout = 0;
+    const char* report = nullptr;
+    bool reported = false;
     for (int i = 1; i + 1 < argc; i++) {
         if (!strcmp(argv[i], "--expect-money")) expectMoney = atoll(argv[i + 1]);
         if (!strcmp(argv[i], "--timeout")) timeout = atoi(argv[i + 1]);
+        if (!strcmp(argv[i], "--report")) report = argv[i + 1];
     }
     Player* p = (Player*)calloc(1, sizeof(Player));
     p->stats = (Stats*)calloc(1, sizeof(Stats));
@@ -65,13 +70,14 @@ int main(int argc, char** argv) {
             fflush(stdout);
             lastPrint = now;
         }
-        if (expectMoney >= 0 && g_data.money == expectMoney) {
+        if (expectMoney >= 0 && !reported && g_data.money == expectMoney) {
             printf("Money reached %lld - OK\n", expectMoney);
-            return 0;
+            if (report) {
+                FILE* f = fopen(report, "w");
+                if (f) { fputs("OK\n", f); fclose(f); }
+            }
+            reported = true;
         }
-        if (timeout > 0 && now - start > (DWORD)timeout * 1000) {
-            printf("timeout\n");
-            return expectMoney >= 0 ? 1 : 0;
-        }
+        if (timeout > 0 && now - start > (DWORD)timeout * 1000) return 0;
     }
 }

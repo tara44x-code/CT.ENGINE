@@ -1,0 +1,322 @@
+// Developer tool: renders CT.ENGINE's real UI code (src/ui.cpp, src/app.cpp) on Linux with a tiny software
+// rasterizer, using a fake game process, and writes PPM images. Lets the layout be checked without Windows.
+// Build: see tools/preview/build.sh
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "../../src/app.h"
+#include "../../src/ui.h"
+#include "../../third_party/imgui/imgui.h"
+
+// ---------------- fake platform ----------------
+static double g_time = 0;
+double PlatformTime() { return g_time; }
+bool PlatformOpenCtDialog(std::string&) { return false; }
+bool PlatformReadFile(const std::string& path, std::string& out) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    std::stringstream ss;
+    ss << in.rdbuf();
+    out = ss.str();
+    return true;
+}
+void PlatformOpenUrl(const std::string&) {}
+void PlatformNotify(const std::string&) {}
+std::string HotkeyName(int vk) { return "Ctrl+F" + std::to_string(vk - 0x70 + 1); }
+
+void Settings::Load() {}
+void Settings::Save() const {}
+std::string Settings::ProfileFor(const std::string&) const { return ""; }
+void Settings::SetProfile(const std::string&, const std::string&) const {}
+void ApplyStartWithWindows(bool) {}
+void Updater::Check() { state_ = UpToDate; }
+std::string Updater::Latest() { return "v1.0.0"; }
+std::string Updater::PageUrl() { return ""; }
+
+// fake memory: TestGame layout with .ctdata at +5000, module base 0x140000000
+static std::map<uint64_t, uint8_t> g_mem;
+static void Poke(uint64_t a, const void* p, size_t n) { for (size_t i = 0; i < n; i++) g_mem[a + i] = ((const uint8_t*)p)[i]; }
+static void SeedMemory() {
+    uint64_t d = 0x140005000ULL;
+    int32_t h = 87, am = 30, mo = 500;
+    float sp = 1.0f, run = 2.5f;
+    uint64_t player = 0x20000, stats = 0x30000;
+    Poke(d, &h, 4); Poke(d + 4, &am, 4); Poke(d + 8, &mo, 4); Poke(d + 12, &sp, 4); Poke(d + 16, &player, 8);
+    Poke(player + 0x10, &stats, 8); Poke(stats + 0xC, &run, 4);
+}
+std::vector<ProcessInfo> ListProcesses() {
+    return {{4120, "TestGame.exe"}, {3988, "explorer.exe"}, {3500, "Steam.exe"}, {2876, "wine"}, {2004, "HollowGame-Win64-Shipping.exe"}, {1904, "conhost.exe"}};
+}
+unsigned long FindProcessByName(const std::string& exe) { return exe == "TestGame.exe" ? 4120 : 0; }
+bool Process::Attach(unsigned long pid, std::string&) { handle_ = (void*)1; pid_ = pid; exe_ = "TestGame.exe"; is64_ = true; return true; }
+void Process::Detach() { handle_ = nullptr; }
+bool Process::Alive() const { return handle_ != nullptr; }
+bool Process::Read(uint64_t a, void* out, size_t n) const {
+    for (size_t i = 0; i < n; i++) {
+        auto it = g_mem.find(a + i);
+        if (it == g_mem.end()) { if (a < 0x10000) return false; ((uint8_t*)out)[i] = 0; continue; }
+        ((uint8_t*)out)[i] = it->second;
+    }
+    return true;
+}
+bool Process::Write(uint64_t a, const void* p, size_t n) const { Poke(a, p, n); return true; }
+bool Process::ReadPointer(uint64_t a, uint64_t& out) const { return Read(a, &out, 8); }
+bool Process::ModuleBase(const std::string& name, uint64_t& base) {
+    std::string l = name;
+    for (auto& c : l) c = (char)tolower((unsigned char)c);
+    if (l == "testgame.exe") { base = 0x140000000ULL; return true; }
+    return false;
+}
+void Process::LoadModules() {}
+AddressResolver Process::Resolver() {
+    AddressResolver r;
+    r.moduleBase = [this](const std::string& m, uint64_t& b) { return ModuleBase(m, b); };
+    r.readPointer = [this](uint64_t a, uint64_t& v) { return ReadPointer(a, v); };
+    return r;
+}
+bool ValueToBytes(VarType t, bool, const std::string& text, uint8_t out[8]) {
+    memset(out, 0, 8);
+    char* e;
+    if (t == VarType::Float) { float f = strtof(text.c_str(), &e); memcpy(out, &f, 4); return !*e; }
+    if (t == VarType::Double) { double d = strtod(text.c_str(), &e); memcpy(out, &d, 8); return !*e; }
+    long long v = strtoll(text.c_str(), &e, 10);
+    memcpy(out, &v, 8);
+    return !*e;
+}
+std::string BytesToValue(VarType t, bool, const uint8_t* in) {
+    char b[64];
+    if (t == VarType::Float) { float f; memcpy(&f, in, 4); snprintf(b, sizeof(b), "%g", f); }
+    else if (t == VarType::Double) { double d; memcpy(&d, in, 8); snprintf(b, sizeof(b), "%g", d); }
+    else { int32_t v; memcpy(&v, in, 4); snprintf(b, sizeof(b), "%d", v); }
+    return b;
+}
+bool Process::ReadValueText(uint64_t a, VarType t, bool hex, std::string& out) const {
+    uint8_t b[8] = {0};
+    if (!Read(a, b, (size_t)VarTypeSize(t))) return false;
+    out = BytesToValue(t, hex, b);
+    return true;
+}
+bool Process::WriteValueText(uint64_t a, VarType t, bool hex, const std::string& text) const {
+    uint8_t b[8];
+    if (!ValueToBytes(t, hex, text, b)) return false;
+    return Write(a, b, (size_t)VarTypeSize(t));
+}
+int Scanner::TypeSize(ScanType) { return 4; }
+VarType Scanner::ToVarType(ScanType) { return VarType::Bytes4; }
+void Scanner::Wait() {}
+void Scanner::Reset() { addrs_.clear(); hasResults_ = false; }
+size_t Scanner::Count() { return addrs_.size(); }
+std::vector<uint64_t> Scanner::Results(size_t max) { return std::vector<uint64_t>(addrs_.begin(), addrs_.begin() + std::min(max, addrs_.size())); }
+std::string Scanner::Error() { return ""; }
+void Scanner::FirstScan(Process*, ScanType t, const std::string&) {
+    type_ = t;
+    addrs_ = {0x140005008ULL, 0x2A3F10ULL, 0x7FF61C20ULL, 0x1F8C4A0ULL, 0x23B0004ULL};
+    for (auto a : addrs_) if (a != 0x140005008ULL) { int32_t v = 500; Poke(a, &v, 4); }
+    hasResults_ = true;
+}
+void Scanner::NextScan(NextMode, const std::string&) {}
+
+// ---------------- software rasterizer ----------------
+struct Tex { int w = 0, h = 0; std::vector<uint8_t> rgba; };
+static std::map<ImTextureID, Tex> g_tex;
+static ImTextureID g_nextId = 1;
+static int W, H;
+static std::vector<float> fb;  // RGB float
+
+static void HandleTextures(ImDrawData* dd) {
+    if (!dd->Textures) return;
+    for (ImTextureData* t : *dd->Textures) {
+        if (t->Status == ImTextureStatus_WantCreate || t->Status == ImTextureStatus_WantUpdates) {
+            ImTextureID id = t->Status == ImTextureStatus_WantCreate ? g_nextId++ : t->GetTexID();
+            Tex& x = g_tex[id];
+            x.w = t->Width;
+            x.h = t->Height;
+            x.rgba.resize((size_t)x.w * x.h * 4);
+            const uint8_t* px = (const uint8_t*)t->GetPixels();
+            for (int i = 0; i < x.w * x.h; i++) {
+                if (t->Format == ImTextureFormat_RGBA32) memcpy(&x.rgba[i * 4], px + i * 4, 4);
+                else { x.rgba[i * 4] = x.rgba[i * 4 + 1] = x.rgba[i * 4 + 2] = 255; x.rgba[i * 4 + 3] = px[i]; }
+            }
+            t->SetTexID(id);
+            t->SetStatus(ImTextureStatus_OK);
+        } else if (t->Status == ImTextureStatus_WantDestroy) {
+            t->SetTexID(ImTextureID_Invalid);
+            t->SetStatus(ImTextureStatus_Destroyed);
+        }
+    }
+}
+
+static void Sample(const Tex& t, float u, float v, float out[4]) {
+    // bilinear
+    float x = u * t.w - 0.5f, y = v * t.h - 0.5f;
+    int x0 = (int)floorf(x), y0 = (int)floorf(y);
+    float fx = x - x0, fy = y - y0;
+    float acc[4] = {0, 0, 0, 0};
+    for (int k = 0; k < 4; k++) {
+        int xx = std::min(std::max(x0 + (k & 1), 0), t.w - 1), yy = std::min(std::max(y0 + (k >> 1), 0), t.h - 1);
+        float wgt = ((k & 1) ? fx : 1 - fx) * ((k >> 1) ? fy : 1 - fy);
+        const uint8_t* p = &t.rgba[((size_t)yy * t.w + xx) * 4];
+        for (int c = 0; c < 4; c++) acc[c] += wgt * p[c] / 255.0f;
+    }
+    memcpy(out, acc, sizeof(acc));
+}
+
+static void Render(ImDrawData* dd, float bg[3]) {
+    fb.assign((size_t)W * H * 3, 0);
+    for (int i = 0; i < W * H; i++) { fb[i * 3] = bg[0]; fb[i * 3 + 1] = bg[1]; fb[i * 3 + 2] = bg[2]; }
+    for (ImDrawList* dl : dd->CmdLists) {
+        const ImDrawVert* vb = dl->VtxBuffer.Data;
+        const ImDrawIdx* ib = dl->IdxBuffer.Data;
+        for (const ImDrawCmd& cmd : dl->CmdBuffer) {
+            if (cmd.UserCallback) continue;
+            auto it = g_tex.find(cmd.GetTexID());
+            const Tex* tex = it == g_tex.end() ? nullptr : &it->second;
+            int cx0 = std::max(0, (int)cmd.ClipRect.x), cy0 = std::max(0, (int)cmd.ClipRect.y);
+            int cx1 = std::min(W, (int)ceilf(cmd.ClipRect.z)), cy1 = std::min(H, (int)ceilf(cmd.ClipRect.w));
+            for (unsigned e = 0; e + 2 < cmd.ElemCount; e += 3) {
+                const ImDrawVert& a = vb[cmd.VtxOffset + ib[cmd.IdxOffset + e]];
+                const ImDrawVert& b = vb[cmd.VtxOffset + ib[cmd.IdxOffset + e + 1]];
+                const ImDrawVert& c = vb[cmd.VtxOffset + ib[cmd.IdxOffset + e + 2]];
+                float area = (b.pos.x - a.pos.x) * (c.pos.y - a.pos.y) - (b.pos.y - a.pos.y) * (c.pos.x - a.pos.x);
+                if (fabsf(area) < 1e-6f) continue;
+                int x0 = std::max(cx0, (int)floorf(std::min({a.pos.x, b.pos.x, c.pos.x}))), x1 = std::min(cx1, (int)ceilf(std::max({a.pos.x, b.pos.x, c.pos.x})));
+                int y0 = std::max(cy0, (int)floorf(std::min({a.pos.y, b.pos.y, c.pos.y}))), y1 = std::min(cy1, (int)ceilf(std::max({a.pos.y, b.pos.y, c.pos.y})));
+                for (int y = y0; y < y1; y++)
+                    for (int x = x0; x < x1; x++) {
+                        float px = x + 0.5f, py = y + 0.5f;
+                        float w0 = ((b.pos.x - px) * (c.pos.y - py) - (b.pos.y - py) * (c.pos.x - px)) / area;
+                        float w1 = ((c.pos.x - px) * (a.pos.y - py) - (c.pos.y - py) * (a.pos.x - px)) / area;
+                        float w2 = 1 - w0 - w1;
+                        if (w0 < -1e-5f || w1 < -1e-5f || w2 < -1e-5f) continue;
+                        float col[4];
+                        for (int k = 0; k < 4; k++) {
+                            float ca = ((a.col >> (8 * k)) & 255) / 255.0f, cb = ((b.col >> (8 * k)) & 255) / 255.0f, cc = ((c.col >> (8 * k)) & 255) / 255.0f;
+                            col[k] = ca * w0 + cb * w1 + cc * w2;
+                        }
+                        if (tex) {
+                            float t[4];
+                            Sample(*tex, a.uv.x * w0 + b.uv.x * w1 + c.uv.x * w2, a.uv.y * w0 + b.uv.y * w1 + c.uv.y * w2, t);
+                            for (int k = 0; k < 4; k++) col[k] *= t[k];
+                        }
+                        float* d = &fb[((size_t)y * W + x) * 3];
+                        for (int k = 0; k < 3; k++) d[k] = d[k] * (1 - col[3]) + col[k] * col[3];
+                    }
+            }
+        }
+    }
+}
+
+static void Save(const char* path) {
+    FILE* f = fopen(path, "wb");
+    fprintf(f, "P6 %d %d 255\n", W, H);
+    for (float v : fb) fputc((int)std::min(255.0f, std::max(0.0f, v * 255.0f + 0.5f)), f);
+    fclose(f);
+}
+
+static std::vector<char> ReadAll(const char* p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::vector<char>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+int main(int argc, char** argv) {
+    const char* root = argc > 1 ? argv[1] : ".";
+    const char* ct = argc > 2 ? argv[2] : nullptr;
+    const char* out = argc > 3 ? argv[3] : "/tmp";
+    float scale = argc > 4 ? (float)atof(argv[4]) : 1.0f;
+    SeedMemory();
+    static App app;
+    app.scale = scale;
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    io.Fonts->TexDesiredFormat = ImTextureFormat_RGBA32;
+    static std::vector<char> f1 = ReadAll((std::string(root) + "/res/DejaVuSans.ttf").c_str()), f2 = ReadAll((std::string(root) + "/res/DejaVuSans-Bold.ttf").c_str());
+    ImFontConfig cfg;
+    cfg.FontDataOwnedByAtlas = false;
+    app.fontRegular = io.Fonts->AddFontFromMemoryTTF(f1.data(), (int)f1.size(), 16, &cfg);
+    app.fontBold = io.Fonts->AddFontFromMemoryTTF(f2.data(), (int)f2.size(), 16, &cfg);
+    // logo (raw RGBA: "w h\n" header then bytes)
+    {
+        std::ifstream in("/tmp/logo.rgba", std::ios::binary);
+        int lw = 0, lh = 0;
+        if (in >> lw >> lh) {
+            in.get();
+            Tex t;
+            t.w = lw;
+            t.h = lh;
+            t.rgba.resize((size_t)lw * lh * 4);
+            in.read((char*)t.rgba.data(), (std::streamsize)t.rgba.size());
+            g_tex[1000] = t;
+            app.logoTex = 1000;
+            app.logoAspect = (float)lw / lh;
+        }
+    }
+    UiApplyStyle(app);
+    std::string err;
+    if (ct && !app.LoadCt(ct, err)) printf("CT error: %s\n", err.c_str());
+    app.Tick();
+
+    struct Scene { const char* name; bool bubble; void (*setup)(App&); };
+    auto frames = [&](bool bubble, const char* name) {
+        for (int f = 0; f < 4; f++) {
+            g_time += 0.05;
+            io.DisplaySize = ImVec2((float)W, (float)H);
+            io.DeltaTime = 0.05f;
+            io.AddMousePosEvent(-1000, -1000);
+            app.Tick();
+            ImGui::NewFrame();
+            if (bubble) UiDrawBubble(app);
+            else UiDrawPanel(app);
+            ImGui::Render();
+            HandleTextures(ImGui::GetDrawData());
+        }
+        float bg[3] = {0.2f, 0.2f, 0.22f};
+        Render(ImGui::GetDrawData(), bg);
+        std::string p = std::string(out) + "/" + name + ".ppm";
+        Save(p.c_str());
+        printf("wrote %s\n", p.c_str());
+    };
+    W = (int)(kPanelW * scale);
+    H = (int)(kPanelH * scale);
+    // freeze the first value
+    for (size_t i = 0; i < app.table.entries.size(); i++)
+        if (app.table.entries[i].IsValue()) { app.ToggleEntry(i); break; }
+    app.toast = "تم تفعيل: Health";
+    app.toastUntil = 1e9;
+    frames(false, "1-cheats");
+    app.toast.clear();
+    app.showProcessPicker = true;
+    app.procList = ListProcesses();
+    frames(false, "2-choose-game");
+    app.showProcessPicker = false;
+    app.editIndex = 2;
+    snprintf(app.editBuf, sizeof(app.editBuf), "999999");
+    frames(false, "3-edit-value");
+    app.editIndex = -1;
+    app.screen = Screen::Scanner;
+    snprintf(app.scanValue, sizeof(app.scanValue), "500");
+    app.scanner.FirstScan(&app.proc, ScanType::Int32, "500");
+    frames(false, "4-scanner");
+    app.screen = Screen::Settings;
+    frames(false, "5-settings");
+    app.settings.arabic = false;
+    app.settings.theme = 1;
+    app.screen = Screen::Cheats;
+    frames(false, "6-cheats-english-pink");
+    app.settings.arabic = true;
+    app.settings.theme = 0;
+    W = H = (int)(60 * scale);
+    frames(true, "7-bubble");
+    // no table / not attached
+    static App empty;
+    (void)empty;
+    return 0;
+}

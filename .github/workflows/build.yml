@@ -41,14 +41,13 @@ jobs:
       - name: TestGame sees the change made by CT.ENGINE
         shell: pwsh
         run: |
-          $game = Start-Process -FilePath build\bin\TestGame.exe -ArgumentList '--expect-money','999999','--timeout','40' -PassThru -WindowStyle Hidden
+          $game = Start-Process -FilePath build\bin\TestGame.exe -ArgumentList '--expect-money','999999','--report',"$PWD\game-report.txt",'--timeout','60' -PassThru -WindowStyle Hidden
           Start-Sleep -Seconds 2
           $p = Start-Process -FilePath build\bin\CT.ENGINE.exe -ArgumentList '--selftest', "$PWD\build\bin\TestGame.CT", 'TestGame.exe', "$PWD\selftest2.log" -Wait -PassThru
-          $game.WaitForExit(30000) | Out-Null
-          Get-Content selftest2.log -Tail 3
-          if (-not $game.HasExited) { Stop-Process -Id $game.Id; throw "TestGame never saw Money = 999999" }
-          if ($game.ExitCode -ne 0) { throw "TestGame exit code $($game.ExitCode)" }
-          "TestGame confirmed Money = 999999"
+          Stop-Process -Id $game.Id -ErrorAction SilentlyContinue
+          if (-not (Test-Path game-report.txt)) { throw "TestGame never saw Money = 999999" }
+          if ($p.ExitCode -ne 0) { Get-Content selftest2.log; throw "second self test failed" }
+          "TestGame confirmed Money = 999999 written by CT.ENGINE"
 
       - name: Screenshots of every screen
         shell: pwsh
@@ -59,6 +58,21 @@ jobs:
           Stop-Process -Id $game.Id -ErrorAction SilentlyContinue
           Get-ChildItem shots
           if ($p.ExitCode -ne 0) { throw "screenshots failed with code $($p.ExitCode)" }
+
+      - name: Publish screenshots to the screenshots branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory pub | Out-Null
+          Copy-Item shots\*.png, selftest.log pub\
+          Set-Location pub
+          git init -q
+          git checkout -q -b screenshots
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Screenshots and self test log for $env:GITHUB_SHA"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" screenshots
 
       - name: Package
         shell: pwsh
@@ -80,6 +94,7 @@ jobs:
           path: |
             selftest.log
             selftest2.log
+            game-report.txt
             shots/
 
       - name: Release

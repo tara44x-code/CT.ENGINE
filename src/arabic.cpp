@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <vector>
 
 namespace {
@@ -153,18 +154,35 @@ std::string ArabicVisual(const std::string& utf8) {
     if (!any) return utf8;
     s = Shape(s);
 
-    // classify: 1 = RTL, 0 = LTR, -1 = neutral
+    // classify: 1 = RTL, 0 = Latin/LTR letters, 2 = number, -1 = neutral
     std::vector<int> cls(s.size());
-    for (size_t i = 0; i < s.size(); i++) cls[i] = IsRtl(s[i]) ? 1 : IsStrongLtr(s[i]) ? 0 : -1;
-    // neutrals between two LTR characters become LTR, everything else follows the RTL base
+    for (size_t i = 0; i < s.size(); i++) {
+        char32_t c = s[i];
+        bool digit = (c >= '0' && c <= '9') || (c >= 0x0660 && c <= 0x0669) || (c >= 0x06F0 && c <= 0x06F9);
+        cls[i] = IsRtl(c) && !digit ? 1 : digit ? 2 : IsStrongLtr(c) ? 0 : -1;
+    }
+    // a number that follows Latin text belongs to it (x64, F12)
+    for (size_t i = 0; i < s.size(); i++) {
+        if (cls[i] != 2) continue;
+        size_t k = i;
+        while (k > 0 && (cls[k - 1] == -1 || cls[k - 1] == 2)) k--;
+        if (k > 0 && cls[k - 1] == 0) {
+            size_t j = i;
+            while (j < s.size() && cls[j] == 2) cls[j++] = 0;
+            i = j - 1;
+        }
+    }
+    // neutrals: one separator inside a word or number stays with it (game.exe, 1.0.0, 999,999);
+    // spaces between two Latin words stay Latin; everything else follows the right-to-left base
     for (size_t i = 0; i < s.size(); i++) {
         if (cls[i] != -1) continue;
         size_t j = i;
         while (j < s.size() && cls[j] == -1) j++;
         int before = i > 0 ? cls[i - 1] : 1;
         int after = j < s.size() ? cls[j] : 1;
-        // a short connector like "." "-" ":" "_" "+" or "," between LTR stays LTR (game.exe, 1.0.0, 3:00)
-        int v = (before == 0 && after == 0) ? 0 : 1;
+        int v = 1;
+        if (before == 0 && after == 0) v = 0;
+        else if (j - i == 1 && before == after && before == 2 && s[i] < 128 && strchr(".,:/", (int)s[i])) v = 2;
         for (size_t k = i; k < j; k++) cls[k] = v;
         i = j - 1;
     }
