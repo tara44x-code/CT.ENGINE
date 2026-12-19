@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 
 #include "arabic.h"
 
@@ -376,21 +377,49 @@ bool App::LaunchGame(const std::string& exePath, std::string& err) {
         PlatformSleep(50);
     }
     LibraryTouch(exePath, tableLoaded ? table.path : std::string());
-    screen = Screen::Cheats;
+    GoTo(Screen::Cheats);
     std::string name = BaseName(exePath);
     Toast(std::string(ar ? "تم تشغيل " : "Started ") + name + (tableLoaded ? "" : (ar ? "  ·  استدعِ ملف CT" : "  ·  load a CT file")));
     return true;
 }
 
 void App::PickGameExe() {
+    if (settings.builtinBrowser) { OpenBrowser(BrowseMode::GameExe); return; }
     std::string path, err;
     if (!PlatformPickExe(path)) return;
     if (!LaunchGame(path, err)) Toast(err);
 }
 
 void App::PickGameFolder() {
+    if (settings.builtinBrowser) { OpenBrowser(BrowseMode::GameFolder); return; }
     std::string dir;
-    if (!PlatformPickFolder(dir)) return;
+    if (PlatformPickFolder(dir)) GameFolderChosen(dir);
+}
+
+void App::LoadCtDialog() {
+    if (settings.builtinBrowser) { OpenBrowser(BrowseMode::OpenCt); return; }
+    std::string path, err;
+    if (!PlatformOpenCtDialog(path)) return;
+    if (LoadCt(path, err)) Toast(std::string(settings.arabic ? "تم تحميل " : "Loaded ") + table.fileName);
+    else Toast(std::string(settings.arabic ? "خطأ في الملف: " : "File error: ") + err);
+}
+
+static std::string ExportName(const CtTable& t) {
+    std::string name = t.fileName.empty() ? "CT.ENGINE.CT" : t.fileName;
+    std::string low = LowerAsciiCopy(name);
+    if (low.size() < 3 || low.substr(low.size() - 3) != ".ct") name += ".CT";
+    return name;
+}
+
+void App::ExportDialog() {
+    if (settings.builtinBrowser) { OpenBrowser(BrowseMode::SaveCt); return; }
+    std::string path, err;
+    if (!PlatformSaveCtDialog(ExportName(table), path)) return;
+    if (ExportCt(path, err)) Toast(std::string(settings.arabic ? "تم الحفظ: " : "Saved: ") + BaseName(path));
+    else Toast(err);
+}
+
+void App::GameFolderChosen(const std::string& dir) {
     std::vector<std::string> exes = GameExeCandidates(PlatformListFiles(dir, ".exe", 3));
     bool ar = settings.arabic;
     if (exes.empty()) { Toast(ar ? "ما لكيت ملف تشغيل (exe) بهذا المجلد" : "No .exe found in this folder"); return; }
@@ -403,4 +432,117 @@ void App::PickGameFolder() {
     folderExes = exes;
     showFolderPick = true;
     showProcessPicker = false;
+}
+
+// ---- file browser ---------------------------------------------------------------------------
+void App::OpenBrowser(BrowseMode m) {
+    browseMode = m;
+    browserOpen = true;
+    showProcessPicker = false;
+    showFolderPick = false;
+    if (m == BrowseMode::SaveCt) snprintf(browserName, sizeof(browserName), "%s", ExportName(table).c_str());
+    std::string start = settings.lastBrowseDir;
+    if ((m == BrowseMode::OpenCt || m == BrowseMode::SaveCt) && !table.path.empty()) start = DirName(table.path);
+    if (start.empty() && !settings.library.empty()) start = DirName(DirName(settings.library[0].path));
+    BrowserEnter(start);
+}
+
+void App::BrowserEnter(const std::string& dir) {
+    std::vector<BrowserItem> items;
+    if (dir.empty() || !PlatformListDir(dir, items)) {
+        browserDir.clear();
+        browserItems = PlatformDrives();
+        return;
+    }
+    const char* ext = browseMode == BrowseMode::GameExe ? ".exe" : (browseMode == BrowseMode::OpenCt || browseMode == BrowseMode::SaveCt) ? ".ct" : nullptr;
+    std::vector<BrowserItem> keep;
+    for (auto& it : items) {
+        if (it.dir) { keep.push_back(it); continue; }
+        if (!ext) continue;  // folder mode shows folders only
+        std::string low = LowerAsciiCopy(it.name);
+        size_t n = strlen(ext);
+        if (low.size() > n && low.compare(low.size() - n, n, ext) == 0) keep.push_back(it);
+    }
+    std::sort(keep.begin(), keep.end(), [](const BrowserItem& a, const BrowserItem& b) {
+        if (a.dir != b.dir) return a.dir;
+        return LowerAsciiCopy(a.name) < LowerAsciiCopy(b.name);
+    });
+    browserDir = dir;
+    browserItems = keep;
+    settings.lastBrowseDir = dir;
+    settingsDirty = true;
+}
+
+void App::BrowserUp() {
+    std::string d = browserDir;
+    while (!d.empty() && (d.back() == '\\' || d.back() == '/')) d.pop_back();
+    size_t s = d.find_last_of("\\/");
+    if (s == std::string::npos) BrowserEnter("");  // "C:" -> drives
+    else BrowserEnter(d.substr(0, s + 1 == 3 && d[1] == ':' ? 3 : s));  // keep "C:\" for the root
+}
+
+void App::BrowserChoose(const BrowserItem& it) {
+    if (it.dir) { BrowserEnter(it.path); return; }
+    std::string err;
+    switch (browseMode) {
+        case BrowseMode::GameExe:
+            browserOpen = false;
+            if (!LaunchGame(it.path, err)) Toast(err);
+            break;
+        case BrowseMode::OpenCt:
+            browserOpen = false;
+            if (LoadCt(it.path, err)) Toast(std::string(settings.arabic ? "تم تحميل " : "Loaded ") + table.fileName);
+            else Toast(std::string(settings.arabic ? "خطأ في الملف: " : "File error: ") + err);
+            break;
+        case BrowseMode::SaveCt:
+            snprintf(browserName, sizeof(browserName), "%s", it.name.c_str());  // overwrite this one
+            break;
+        default: break;
+    }
+}
+
+void App::BrowserChooseHere() {
+    if (browserDir.empty()) return;
+    std::string err;
+    if (browseMode == BrowseMode::GameFolder) {
+        browserOpen = false;
+        GameFolderChosen(browserDir);
+    } else if (browseMode == BrowseMode::SaveCt) {
+        std::string name = browserName;
+        if (name.empty()) return;
+        std::string low = LowerAsciiCopy(name);
+        if (low.size() < 3 || low.substr(low.size() - 3) != ".ct") name += ".CT";
+        std::string dir = browserDir;
+        if (dir.back() != '\\' && dir.back() != '/') dir += "\\";
+        if (ExportCt(dir + name, err)) { browserOpen = false; Toast(std::string(settings.arabic ? "تم الحفظ: " : "Saved: ") + name); }
+        else Toast(err);
+    }
+}
+
+// ---- back button ------------------------------------------------------------------------------
+void App::GoTo(Screen s) {
+    if (s == screen) return;
+    history.push_back(screen);
+    if (history.size() > 20) history.erase(history.begin());
+    screen = s;
+}
+
+bool App::CanGoBack() const {
+    return browserOpen || showFolderPick || showProcessPicker || editIndex >= 0 || captureTarget != -2 || !history.empty();
+}
+
+void App::GoBack() {
+    if (captureTarget != -2) { captureTarget = -2; return; }
+    if (browserOpen) {  // inside the browser, back goes up one folder first
+        if (!browserDir.empty()) BrowserUp();
+        else browserOpen = false;
+        return;
+    }
+    if (showFolderPick) { showFolderPick = false; return; }
+    if (showProcessPicker) { showProcessPicker = false; return; }
+    if (editIndex >= 0) { editIndex = -1; return; }
+    if (!history.empty()) {
+        screen = history.back();
+        history.pop_back();
+    }
 }

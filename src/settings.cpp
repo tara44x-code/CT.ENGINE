@@ -34,6 +34,8 @@ void Settings::Load() {
     panelTopmost = GetInt(L"panel_topmost", 1) != 0;
     arabic = GetInt(L"arabic", 1) != 0;
     showTray = GetInt(L"show_tray", RunningUnderWine() ? 0 : 1) != 0;
+    builtinBrowser = GetInt(L"builtin_browser", RunningUnderWine() ? 1 : 0) != 0;
+    lastBrowseDir = GetStr(L"settings", L"last_browse_dir");
     renderer = GetInt(L"renderer", 0);
     if (renderer < 0 || renderer > 2) renderer = 0;
     toggleVk = GetInt(L"toggle_vk", 0x2D);
@@ -66,6 +68,8 @@ void Settings::Save() const {
     PutInt(L"arabic", arabic);
     PutInt(L"show_tray", showTray);
     PutInt(L"renderer", renderer);
+    PutInt(L"builtin_browser", builtinBrowser);
+    PutStr(L"settings", L"last_browse_dir", lastBrowseDir);
     PutInt(L"toggle_vk", toggleVk);
     PutInt(L"toggle_mods", toggleMods);
     PutInt(L"panel_x", panelX);

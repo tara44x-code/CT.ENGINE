@@ -14,6 +14,14 @@ struct ImFont;
 
 enum class Screen { Cheats, Games, Scanner, Settings };
 
+struct BrowserItem {
+    std::string name, path;
+    std::string label;  // drives: volume name
+    bool dir = false;
+    long long size = 0;
+};
+enum class BrowseMode { GameExe, GameFolder, OpenCt, SaveCt };
+
 struct EntryRuntime {
     bool resolved = false;
     uint64_t addr = 0;
@@ -48,6 +56,15 @@ struct App {
     bool showFolderPick = false;   // list of exe files found in a chosen folder
     std::string folderPicked;
     std::vector<std::string> folderExes;
+
+    // CT.ENGINE's own file browser
+    bool browserOpen = false;
+    BrowseMode browseMode = BrowseMode::GameExe;
+    std::string browserDir;  // "" = list of drives
+    std::vector<BrowserItem> browserItems;
+    char browserName[128] = {0};  // file name when saving
+
+    std::vector<Screen> history;  // for the back button
 
     int captureTarget = -2;  // waiting for a key press: -1 = open/close key, >= 0 = that cheat, -2 = nothing
     const char* rendererName = "";
@@ -86,7 +103,20 @@ struct App {
     void PickGameFolder();   // folder dialog -> exe list (or launch if only one)
     void LibraryTouch(const std::string& exePath, const std::string& ctPath);
     void LibraryRemove(size_t i);
-    std::string FindCtFor(const std::string& exePath);  // library, profile or a .CT file next to the game                               // turns everything off and writes the original values back
+    std::string FindCtFor(const std::string& exePath);
+    void GameFolderChosen(const std::string& dir);
+    void LoadCtDialog();
+    void ExportDialog();
+    // file browser
+    void OpenBrowser(BrowseMode m);
+    void BrowserEnter(const std::string& dir);  // "" shows the drives
+    void BrowserUp();
+    void BrowserChoose(const BrowserItem& it);
+    void BrowserChooseHere();                   // folder mode: this folder / save mode: save here
+    // navigation
+    void GoTo(Screen s);
+    bool CanGoBack() const;
+    void GoBack();  // library, profile or a .CT file next to the game                               // turns everything off and writes the original values back
     bool ExportCt(const std::string& path, std::string& err);
     // called by the window code while captureTarget != -2. returns true when the key was used
     bool OnKeyCaptured(int vk, int mods);
@@ -127,4 +157,6 @@ std::vector<std::string> PlatformListFiles(const std::string& dir, const char* e
 bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string& err);  // starts in the exe's own folder
 std::string PlatformProcessPath(unsigned long pid);                                // full exe path of a process
 unsigned long long PlatformExeIcon(const std::string& exe);                         // ImTextureID, 0 if none
+bool PlatformListDir(const std::string& dir, std::vector<BrowserItem>& out);       // folders and files, unsorted
+std::vector<BrowserItem> PlatformDrives();                                          // C:\, D:\ ... with labels in name
 std::string HotkeyName(int vk, int mods);

@@ -46,6 +46,14 @@ std::vector<std::string> PlatformListFiles(const std::string&, const char*, int)
 bool PlatformLaunch(const std::string&, unsigned long& pid, std::string&) { pid = 4120; return true; }
 std::string PlatformProcessPath(unsigned long) { return ""; }
 unsigned long long PlatformExeIcon(const std::string&) { return 0; }
+bool PlatformListDir(const std::string& dir, std::vector<BrowserItem>& out) {
+    out = {{"Hollow Knight", dir + "\\Hollow Knight", "", true, 0}, {"Portable", dir + "\\Portable", "", true, 0},
+           {"TestGame.exe", dir + "\\TestGame.exe", "", false, 210000}, {"setup.exe", dir + "\\setup.exe", "", false, 3500000}, {"notes.txt", dir + "\\notes.txt", "", false, 100}};
+    return true;
+}
+std::vector<BrowserItem> PlatformDrives() {
+    return {{"C:", "C:\\", "ويندوز", true, 0}, {"D:", "D:\\", "التنزيلات", true, 0}, {"Z:", "Z:\\", "ذاكرة الجهاز", true, 0}};
+}
 bool PlatformWriteFile(const std::string&, const std::string&) { return true; }
 bool Settings::LoadEntryKey(const std::string&, const std::string&, int&, int&) const { return false; }
 void Settings::SaveEntryKey(const std::string&, const std::string&, int, int) const {}
@@ -346,6 +354,16 @@ int main(int argc, char** argv) {
     app.showFolderPick = true;
     frames(false, "8b-folder");
     app.showFolderPick = false;
+    app.history = {Screen::Cheats};
+    app.OpenBrowser(BrowseMode::GameExe);
+    app.BrowserEnter("");
+    frames(false, "8c-browser-drives");
+    app.BrowserEnter("D:\\Games");
+    frames(false, "8d-browser-folder");
+    app.browseMode = BrowseMode::GameFolder;
+    app.BrowserEnter("D:\\Games");
+    frames(false, "8e-browser-pickfolder");
+    app.browserOpen = false;
     app.screen = Screen::Cheats;
     W = (int)(kMiniW * scale);
     H = (int)(UiMiniHeight(app) * scale);

@@ -178,6 +178,22 @@ void IconExpand(ImDrawList* dl, ImVec2 o, float s, ImU32 c) {
     dl->AddRect(G(o, s, 4, 4), G(o, s, 20, 20), c, 3 * s / 24, 0, Sc(2));
     dl->AddLine(G(o, s, 4, 9), G(o, s, 20, 9), c, Sc(2));
 }
+void IconBack(ImDrawList* dl, ImVec2 o, float s, ImU32 c) {  // points to where you came from: right in Arabic, left in English
+    bool rtl = A->Rtl();
+    float tip = rtl ? 19 : 5, tail = rtl ? 5 : 19, wing = rtl ? 13 : 11;
+    dl->AddLine(G(o, s, tail, 12), G(o, s, tip, 12), c, Sc(2.4f));
+    dl->AddLine(G(o, s, tip, 12), G(o, s, wing, 6), c, Sc(2.4f));
+    dl->AddLine(G(o, s, tip, 12), G(o, s, wing, 18), c, Sc(2.4f));
+}
+void IconUp(ImDrawList* dl, ImVec2 o, float s, ImU32 c) {
+    dl->AddLine(G(o, s, 12, 19), G(o, s, 12, 5), c, Sc(2.4f));
+    dl->AddLine(G(o, s, 12, 5), G(o, s, 6, 11), c, Sc(2.4f));
+    dl->AddLine(G(o, s, 12, 5), G(o, s, 18, 11), c, Sc(2.4f));
+}
+void IconDrive(ImDrawList* dl, ImVec2 o, float s, ImU32 c) {
+    dl->AddRect(G(o, s, 3, 8), G(o, s, 21, 17), c, 2 * s / 24, 0, Sc(1.8f));
+    dl->AddCircleFilled(G(o, s, 17, 12.5f), 1.3f * s / 24 + 0.5f, c);
+}
 void IconPlay(ImDrawList* dl, ImVec2 o, float s, ImU32 c) {
     dl->AddTriangleFilled(G(o, s, 7, 4), G(o, s, 7, 20), G(o, s, 20, 12), c);
 }
@@ -195,6 +211,19 @@ bool IconButton(const char* id, ImVec2 p, float size, void (*icon)(ImDrawList*, 
 
 // ---- pieces ------------------------------------------------------------------
 const float kHeaderH = 80, kNavH = 74;
+
+// back: closes the open window first, then goes to the previous screen
+void DrawBackButton(float W) {
+    Lane ln{Sc(20), W - Sc(20), A->Rtl()};
+    bool can = A->CanGoBack();
+    ImVec2 p(ln.End(Sc(52), Sc(44)), Sc(18));
+    ImGui::PushID("back");
+    bool c = IconButton("##back", p, Sc(44), IconBack);
+    ImGui::PopID();
+    if (!can) ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + Sc(44), p.y + Sc(44)), Hex(kBg, 150), Sc(12));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", A->Tr("رجوع", "Back"));
+    if (c && can) A->GoBack();
+}
 
 void DrawHeader(float W) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -216,6 +245,7 @@ void DrawHeader(float W) {
     TextStart(dl, ln, tx, Sc(44), A->fontRegular, 13, kMuted, A->Vis(ver));
     if (IconButton("##min", ImVec2(ln.End(0, Sc(44)), Sc(18)), Sc(44), IconMinus)) A->wantBubble = true;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", A->Tr("تصغير إلى الدائرة العائمة", "Minimize to the floating bubble"));
+    DrawBackButton(W);
 }
 
 void DrawNav(float W, float H) {
@@ -235,7 +265,7 @@ void DrawNav(float W, float H) {
         char id[16];
         snprintf(id, sizeof(id), "##nav%d", i);
         if (Hit(id, ImVec2(x, y + Sc(4)), ImVec2(cw, Sc(kNavH - 8)))) {
-            A->screen = items[i].s;
+            A->GoTo(items[i].s);
             A->showProcessPicker = false;
         }
         float is = Sc(24);
@@ -319,13 +349,7 @@ void DrawCtCard(float W, float y) {
     float maxw = ln.Width() - tx - bw - Sc(10);
     TextStart(dl, ln, tx, y + Sc(11), A->fontBold, 15, kText, A->Vis(Fit(name, A->fontBold, 15, maxw)));
     TextStart(dl, ln, tx, y + Sc(36), A->fontRegular, 12.5f, kMuted, A->Vis(Fit(sub, A->fontRegular, 12.5f, maxw)));
-    if (Button("##loadct", ImVec2(ln.End(0, bw), y + Sc(15)), ImVec2(bw, Sc(36)), A->Tr("استدعاء CT", "Load CT"))) {
-        std::string path, err;
-        if (PlatformOpenCtDialog(path)) {
-            if (A->LoadCt(path, err)) A->Toast(std::string(A->settings.arabic ? "تم تحميل " : "Loaded ") + A->table.fileName);
-            else A->Toast(std::string(A->settings.arabic ? "خطأ في الملف: " : "File error: ") + err);
-        }
-    }
+    if (Button("##loadct", ImVec2(ln.End(0, bw), y + Sc(15)), ImVec2(bw, Sc(36)), A->Tr("استدعاء CT", "Load CT"))) A->LoadCtDialog();
 }
 
 std::string TypeLabel(VarType t) {
@@ -367,15 +391,7 @@ void DrawCheatList(float W, float y, float h) {
         bool any = A->tableLoaded && !A->table.entries.empty();
         if (Button("##restore", ImVec2(head.End(0, bw), by), ImVec2(bw, bh), A->Tr("استرجاع", "Restore"), 1, any)) A->RestoreAll();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", A->Tr("إطفاء الكل وإرجاع القيم الأصلية", "Turn all off and put the original values back"));
-        if (Button("##export", ImVec2(head.End(bw + Sc(8), bw), by), ImVec2(bw, bh), A->Tr("تصدير", "Export"), 1, any)) {
-            std::string path, err;
-            std::string name = A->table.fileName.empty() ? "CT.ENGINE.CT" : A->table.fileName;
-            if (name.size() < 3 || (name.substr(name.size() - 3) != ".CT" && name.substr(name.size() - 3) != ".ct")) name += ".CT";
-            if (PlatformSaveCtDialog(name, path)) {
-                if (A->ExportCt(path, err)) A->Toast(std::string(A->settings.arabic ? "تم الحفظ: " : "Saved: ") + path.substr(path.find_last_of("\\/") + 1));
-                else A->Toast(err);
-            }
-        }
+        if (Button("##export", ImVec2(head.End(bw + Sc(8), bw), by), ImVec2(bw, bh), A->Tr("تصدير", "Export"), 1, any)) A->ExportDialog();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", A->Tr("حفظ التفعيلات وقيمها وعناوين البحث كملف CT", "Save cheats, values and scanner addresses as a CT file"));
     }
 
@@ -708,6 +724,114 @@ void DrawFolderPick(float W, float H) {
     }
 }
 
+// ---- file browser --------------------------------------------------------------------
+void DrawBrowser(float W, float H) {
+    ImDrawList* fg = ImGui::GetWindowDrawList();
+    bool rtl = A->Rtl(), ar = A->settings.arabic;
+    fg->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(4, 5, 10, 215), Sc(22));
+    Hit("##bbg", ImVec2(0, 0), ImVec2(W, H));
+    ImVec2 p(Sc(14), Sc(70)), sz(W - Sc(28), H - Sc(84));
+    fg->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(kBg), Sc(18));
+    fg->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(Accent(), 120), Sc(18), 0, Sc(1));
+    Lane in{p.x + Sc(14), p.x + sz.x - Sc(14), rtl};
+    const char* title = "";
+    switch (A->browseMode) {
+        case BrowseMode::GameExe: title = A->Tr("اختار ملف اللعبة (exe)", "Choose the game exe"); break;
+        case BrowseMode::GameFolder: title = A->Tr("اختار مجلد اللعبة", "Choose the game folder"); break;
+        case BrowseMode::OpenCt: title = A->Tr("اختار ملف CT", "Choose a CT file"); break;
+        case BrowseMode::SaveCt: title = A->Tr("حفظ ملف CT", "Save a CT file"); break;
+    }
+    TextStart(fg, in, 0, p.y + Sc(14), A->fontBold, 16, kText, title);
+    if (IconButton("##bclose", ImVec2(in.End(0, Sc(34)), p.y + Sc(8)), Sc(34), IconX)) { A->browserOpen = false; return; }
+    // path bar: drives + up + current folder
+    float py = p.y + Sc(50), bs = Sc(38);
+    bool root = A->browserDir.empty();
+    if (IconButton("##bdrives", ImVec2(in.Start(0, bs), py), bs, IconDrive)) A->BrowserEnter("");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", A->Tr("الأقراص", "Drives"));
+    if (!root && IconButton("##bup", ImVec2(in.Start(bs + Sc(8), bs), py), bs, IconUp)) A->BrowserUp();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", A->Tr("مجلد للأعلى", "Up one folder"));
+    float pathX = bs * 2 + Sc(16), pathW = in.Width() - pathX;
+    ImVec2 pp(in.Start(pathX, pathW), py);
+    fg->AddRectFilled(pp, ImVec2(pp.x + pathW, pp.y + bs), Hex(0x0E1122), Sc(10));
+    fg->AddRect(pp, ImVec2(pp.x + pathW, pp.y + bs), Hex(kBorder), Sc(10), 0, Sc(1));
+    std::string shown = root ? std::string(ar ? "الأقراص" : "Drives") : A->browserDir;
+    if (!root) {  // keep the end of a long path visible
+        while (shown.size() > 4 && TextSize(A->fontRegular, Sc(12.5f), shown.c_str()).x > pathW - Sc(20)) shown = "\xE2\x80\xA6" + shown.substr(shown.find_first_of("\\/", 4) == std::string::npos ? shown.size() : shown.find_first_of("\\/", 4));
+    }
+    const char* sv = root ? A->Vis(shown) : shown.c_str();
+    float sw = TextSize(A->fontRegular, Sc(12.5f), sv).x;
+    Text(fg, A->fontRegular, 12.5f, ImVec2(root && rtl ? pp.x + pathW - Sc(10) - sw : pp.x + Sc(10), pp.y + Sc(11)), kText, sv);
+
+    // footer for folder / save modes
+    bool folderMode = A->browseMode == BrowseMode::GameFolder, saveMode = A->browseMode == BrowseMode::SaveCt;
+    float footer = (folderMode || saveMode) ? Sc(64) : 0;
+    float ly = py + bs + Sc(10);
+    if (root) {
+        TextStart(fg, in, 0, ly, A->fontRegular, 11.5f, kMuted,
+                  A->Vis(Fit(ar ? "داخل Winlator الألعاب بالعادة بقرص D (التنزيلات) أو C" : "In Winlator games are usually on drive D (Downloads) or C",
+                             A->fontRegular, 11.5f, in.Width())));
+        ly += Sc(24);
+    }
+    ImGui::SetCursorScreenPos(ImVec2(in.l, ly));
+    ImGui::BeginChild("##blist", ImVec2(in.Width() + Sc(6), p.y + sz.y - ly - footer - Sc(10)), 0, ImGuiWindowFlags_NoBackground);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float cw = ImGui::GetContentRegionAvail().x;
+    int chosen = -1;
+    for (size_t i = 0; i < A->browserItems.size(); i++) {
+        const BrowserItem& it = A->browserItems[i];
+        ImVec2 rp = ImGui::GetCursorScreenPos();
+        float rh = Sc(48);
+        ImGui::PushID((int)i);
+        bool click = Hit("##b", rp, ImVec2(cw, rh));
+        bool hov = ImGui::IsItemHovered();
+        dl->AddRectFilled(rp, ImVec2(rp.x + cw, rp.y + rh), Hex(hov ? kCard2 : kCard), Sc(12));
+        Lane rl{rp.x + Sc(12), rp.x + cw - Sc(12), rtl};
+        float ic = Sc(26);
+        ImVec2 ip(rl.Start(0, ic), rp.y + (rh - ic) / 2);
+        bool isExe = !it.dir && LowerAsciiStr(it.name).size() > 4 && LowerAsciiStr(it.name).substr(it.name.size() - 4) == ".exe";
+        if (root) IconDrive(dl, ip, ic, Hex(Accent()));
+        else if (it.dir) IconFolder(dl, ip, ic, Hex(0xFFC857));
+        else if (isExe) GameIcon(dl, ip, ic, it.path);
+        else IconFile(dl, ip, ic, Hex(Accent()));
+        std::string right = root ? it.label : std::string();
+        if (!it.dir && it.size > 0) {
+            char b[32];
+            snprintf(b, sizeof(b), it.size > (1 << 20) ? "%.1f MB" : "%.0f KB", it.size > (1 << 20) ? (double)it.size / (1 << 20) : (double)it.size / 1024.0);
+            right = b;
+        }
+        const char* rv = A->Vis(right);
+        float rw = right.empty() ? 0 : TextSize(A->fontRegular, Sc(12), rv).x;
+        if (rw > 0) Text(dl, A->fontRegular, 12, ImVec2(rl.End(0, rw), rp.y + Sc(16)), root ? Accent() : kMuted, rv);
+        float tx = ic + Sc(12), maxw = rl.Width() - tx - rw - Sc(10);
+        if (root) TextStart(dl, rl, tx, rp.y + Sc(14), A->fontBold, 15, kText, it.name.c_str());  // "D:" exactly as written
+        else TextStart(dl, rl, tx, rp.y + Sc(15), A->fontBold, 14, kText, A->Vis(Fit(it.name, A->fontBold, 14, maxw)));
+        if (click) chosen = (int)i;
+        ImGui::PopID();
+        ImGui::SetCursorScreenPos(rp);
+        ImGui::Dummy(ImVec2(cw, rh + Sc(6)));
+    }
+    if (A->browserItems.empty()) {
+        const char* m = root ? A->Tr("ما لكيت أقراص", "No drives found") : A->Tr("المجلد فارغ", "This folder is empty");
+        float tw = TextSize(A->fontRegular, Sc(12.5f), m).x;
+        ImVec2 o = ImGui::GetCursorScreenPos();
+        Text(dl, A->fontRegular, 12.5f, ImVec2(o.x + (cw - tw) / 2, o.y + Sc(30)), kMuted, m);
+        ImGui::Dummy(ImVec2(cw, Sc(60)));
+    }
+    ImGui::EndChild();
+    if (chosen >= 0) { BrowserItem it = A->browserItems[(size_t)chosen]; A->BrowserChoose(it); }
+    if (folderMode) {
+        float fy = p.y + sz.y - footer + Sc(8);
+        if (Button("##bhere", ImVec2(in.l, fy), ImVec2(in.Width(), Sc(44)), A->Tr("اختيار هذا المجلد", "Use this folder"), 0, !root)) A->BrowserChooseHere();
+    } else if (saveMode) {
+        float fy = p.y + sz.y - footer + Sc(10);
+        float bw = Sc(100);
+        ImGui::SetCursorScreenPos(ImVec2(rtl ? in.l + bw + Sc(8) : in.l, fy + Sc(2)));
+        ImGui::SetNextItemWidth(in.Width() - bw - Sc(8));
+        ImGui::InputText("##bname", A->browserName, sizeof(A->browserName));
+        if (Button("##bsave", ImVec2(in.End(0, bw), fy), ImVec2(bw, Sc(42)), A->Tr("حفظ هنا", "Save here"), 0, !root && A->browserName[0])) A->BrowserChooseHere();
+    }
+}
+
 // ---- settings ----------------------------------------------------------------
 bool SettingToggleRow(ImDrawList* dl, const Lane& in, float y, const char* id, const char* label, bool* v) {
     TextStart(dl, in, 0, y + Sc(11), A->fontBold, 14, kText, label);
@@ -781,7 +905,7 @@ void DrawSettingsScreen(float W, float H) {
     // toggles
     {
         float rowH = Sc(46);
-        float h = rowH * 6 + Sc(12);
+        float h = rowH * 7 + Sc(12);
         Lane in = section(h);
         float yy = y + Sc(6);
         if (SettingToggleRow(dl, in, yy, "##au", A->Tr("تحديث تلقائي", "Check updates automatically"), &s.autoUpdate)) A->settingsDirty = true;
@@ -794,6 +918,8 @@ void DrawSettingsScreen(float W, float H) {
         if (SettingToggleRow(dl, in, yy, "##nt", A->Tr("إشعار عند كل تفعيل", "Notify on every toggle"), &s.notify)) A->settingsDirty = true;
         yy += rowH;
         if (SettingToggleRow(dl, in, yy, "##tp", A->Tr("اللوحة فوق كل النوافذ", "Panel always on top"), &s.panelTopmost)) A->settingsDirty = true;
+        yy += rowH;
+        if (SettingToggleRow(dl, in, yy, "##fb", A->Tr("متصفح ملفات CT.ENGINE", "CT.ENGINE file browser"), &s.builtinBrowser)) A->settingsDirty = true;
         yy += rowH;
         if (SettingToggleRow(dl, in, yy, "##tray", A->Tr("أيقونة جنب الساعة (ويندوز)", "Icon next to the clock (Windows)"), &s.showTray)) A->settingsDirty = true;
         yy += rowH;
@@ -1064,6 +1190,7 @@ void UiDrawPanel(App& a) {
     float W = io.DisplaySize.x, H = io.DisplaySize.y;
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImVec2(W, H));
+    bool escBack = ImGui::IsKeyPressed(ImGuiKey_Escape) && a.editIndex < 0 && a.captureTarget == -2 && !io.WantTextInput;
     ImGui::PushFont(a.fontRegular, 15 * a.scale);
     ImGui::Begin("##panel", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground |
                                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
@@ -1071,7 +1198,7 @@ void UiDrawPanel(App& a) {
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), Hex(kBg), Sc(22));
     dl->AddRect(ImVec2(0.5f, 0.5f), ImVec2(W - 0.5f, H - 0.5f), Hex(Accent(), 70), Sc(22), 0, Sc(1));
     DrawHeader(W);
-    bool modal = a.showProcessPicker || a.editIndex >= 0 || a.showFolderPick;
+    bool modal = a.showProcessPicker || a.editIndex >= 0 || a.showFolderPick || a.browserOpen;
     if (modal) ImGui::BeginDisabled();
     switch (a.screen) {
         case Screen::Cheats: DrawCheatsScreen(W, H); break;
@@ -1086,11 +1213,14 @@ void UiDrawPanel(App& a) {
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(ImVec2(W, H));
         ImGui::Begin("##overlay", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings);
-        if (a.showFolderPick) DrawFolderPick(W, H);
+        if (a.browserOpen) DrawBrowser(W, H);
+        else if (a.showFolderPick) DrawFolderPick(W, H);
         else if (a.showProcessPicker) DrawProcessPicker(W, H);
         else DrawEditPopup(W, H);
+        DrawBackButton(W);  // stays usable above the open window
         ImGui::End();
     }
+    if (escBack && a.CanGoBack()) a.GoBack();
     DrawToast(W, H);
     ImGui::PopFont();
 }

@@ -271,6 +271,50 @@ std::string PlatformProcessPath(unsigned long pid) {
 
 void PlatformSleep(int ms) { Sleep((DWORD)ms); }
 
+bool PlatformListDir(const std::string& dir, std::vector<BrowserItem>& out) {
+    std::wstring d = ToWide(dir);
+    while (!d.empty() && (d.back() == L'\\' || d.back() == L'/')) d.pop_back();
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((d + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) { Log("cannot open folder %s (error %lu)", dir.c_str(), GetLastError()); return false; }
+    do {
+        std::wstring n = fd.cFileName;
+        if (n == L"." || n == L".." || (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) continue;
+        BrowserItem it;
+        it.name = ToUtf8(n);
+        it.path = ToUtf8(d + L"\\" + n);
+        it.dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        it.size = ((long long)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+        out.push_back(it);
+    } while (out.size() < 3000 && FindNextFileW(h, &fd));
+    FindClose(h);
+    return true;
+}
+
+std::vector<BrowserItem> PlatformDrives() {
+    std::vector<BrowserItem> out;
+    DWORD mask = GetLogicalDrives();
+    bool wine = RunningUnderWine();
+    for (int i = 0; i < 26; i++) {
+        if (!(mask & (1u << i))) continue;
+        wchar_t root[4] = {(wchar_t)(L'A' + i), L':', L'\\', 0};
+        UINT type = GetDriveTypeW(root);
+        if (type == DRIVE_NO_ROOT_DIR) continue;
+        BrowserItem it;
+        it.dir = true;
+        it.path = ToUtf8(root);
+        wchar_t label[MAX_PATH] = {0};
+        it.name = ToUtf8(std::wstring(root, 2));
+        if (wine && i == 'D' - 'A') it.label = g_app.settings.arabic ? "التنزيلات" : "Downloads";
+        else if (wine && i == 'Z' - 'A') it.label = g_app.settings.arabic ? "ذاكرة الجهاز" : "Device storage";
+        else if (wine && i == 'C' - 'A') it.label = g_app.settings.arabic ? "ويندوز" : "Windows";
+        else if (type != DRIVE_REMOVABLE && type != DRIVE_CDROM && GetVolumeInformationW(root, label, MAX_PATH, nullptr, nullptr, nullptr, nullptr, 0) && label[0])
+            it.label = ToUtf8(label);
+        out.push_back(it);
+    }
+    return out;
+}
+
 // the exe's own icon as a texture (cached; 0 when it has none)
 unsigned long long PlatformExeIcon(const std::string& exe) {
     static std::map<std::string, unsigned long long> cache;
@@ -844,6 +888,12 @@ static int RunScreenshots(const std::wstring& dir, const std::wstring& ct) {
     g_app.showFolderPick = true;
     shot(L"8b-folder-exes", Mode::Panel);
     g_app.showFolderPick = false;
+    g_app.OpenBrowser(BrowseMode::GameExe);
+    g_app.BrowserEnter("");
+    shot(L"8c-browser-drives", Mode::Panel);
+    g_app.BrowserEnter(gdir);
+    shot(L"8d-browser-folder", Mode::Panel);
+    g_app.browserOpen = false;
     g_app.screen = Screen::Cheats;
     sized(MiniW(), MiniH());
     shot(L"9-mini-panel", Mode::Mini);
