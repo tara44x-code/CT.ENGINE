@@ -35,6 +35,7 @@ void PlatformNotify(const std::string&) {}
 std::string HotkeyName(int vk, int mods) {
     std::string s = (mods & 2) ? "Ctrl+" : "";
     if (vk >= 0x70 && vk <= 0x87) return s + "F" + std::to_string(vk - 0x70 + 1);
+    if (vk >= 0x60 && vk <= 0x69) return s + "Num" + std::to_string(vk - 0x60);
     return s + std::string(1, (char)vk);
 }
 bool PlatformSaveCtDialog(const std::string&, std::string&) { return false; }
@@ -49,6 +50,11 @@ std::string PlatformProcessPath(unsigned long) { return ""; }
 unsigned long long PlatformExeIcon(const std::string&) { return 0; }
 bool PlatformLaunchExited(unsigned long, unsigned long&) { return false; }
 void PlatformLog(const std::string&) {}
+bool PlatformSendKey(int, int) { return true; }
+bool Settings::LoadTrainer(const std::string&, Trainer&) const { return false; }
+void Settings::SaveTrainer(const std::string&, const Trainer&) const {}
+bool Settings::LoadArmed(const std::string&, const std::string&, std::string&) const { return false; }
+void Settings::SaveArmed(const std::string&, const std::string&, bool, const std::string&) const {}
 std::string PlatformDiagnostics() { return "os=preview\r\n"; }
 std::vector<std::string> PlatformReportDirs() { return {"C:\\Games\\CT.ENGINE", "D:"}; }
 void PlatformInputStats(int& a, int& b, int& c, int& d) { a = 0; b = 3; c = 0; d = 0; }
@@ -401,6 +407,28 @@ int main(int argc, char** argv) {
         app.showReport = false;
         app.table = keep; app.rt = keepRt;
     }
+    // trainer card + keys (FLiNG template), one key automatic
+    app.trainer.path = "D:\\Trainers\\Rise of the Tomb Raider v1.0 Plus 23 Trainer.exe";
+    app.TrainerTemplate(0);
+    app.trainer.keys[0].name = "صحة لا نهائية";
+    app.trainer.keys[0].autoPress = true;
+    app.trainer.keys[1].name = "ذخيرة لا نهائية";
+    app.screen = Screen::Cheats;
+    frames(false, "12-trainer");
+    {
+        // scroll the list to show the trainer keys
+        for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) if (strstr(w->Name, "##list")) w->Scroll.y = w->ScrollMax.y, w->ScrollTarget.y = 100000;
+        frames(false, "12b-trainer-keys");
+    }
+    W = (int)(kMiniW * scale); H = (int)(UiMiniHeight(app) * scale); g_mini = true;
+    frames(false, "12c-mini-trainer");
+    g_mini = false; W = (int)(kPanelW * scale); H = (int)(kPanelH * scale);
+    // a cheat armed before the game: detach and look at the list
+    app.proc.Detach();
+    app.toast.clear();
+    frames(false, "13-armed-before-game");
+    std::string e3; app.AttachPid(4120, e3);
+    app.trainer = Trainer();
     app.settings.arabic = false;
     app.settings.theme = 1;
     app.screen = Screen::Cheats;

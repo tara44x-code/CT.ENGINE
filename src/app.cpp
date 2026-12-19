@@ -77,6 +77,11 @@ bool App::LoadCtText(const std::string& xml, const std::string& path, std::strin
         if (k < 12) { e.hotkeyVk = kVkF1 + k++; e.hotkeyMods = 2; }
         int vk, mods;
         if (settings.LoadEntryKey(t.fileName, EntryKeyId(e), vk, mods)) { e.hotkeyVk = vk; e.hotkeyMods = mods; }
+        std::string armedValue;
+        if (settings.LoadArmed(t.fileName, EntryKeyId(e), armedValue)) {
+            e.active = true;
+            if (!armedValue.empty()) e.value = armedValue;
+        }
     }
     table = std::move(t);
     rt.assign(table.entries.size(), EntryRuntime());
@@ -91,7 +96,8 @@ bool App::LoadCtText(const std::string& xml, const std::string& path, std::strin
 }
 
 bool App::AttachPid(unsigned long pid, std::string& err) {
-    for (auto& e : table.entries) { e.active = false; e.original.clear(); }
+    for (auto& e : table.entries) e.original.clear();  // armed cheats stay on and apply to this game
+    announceApplied = ArmedCount() > 0;
     if (!proc.Attach(pid, err)) return false;
     rt.assign(table.entries.size(), EntryRuntime());
     settings.lastProcess = proc.Exe();
@@ -103,6 +109,7 @@ bool App::AttachPid(unsigned long pid, std::string& err) {
         settings.SetProfile(proc.Exe(), table.path);
     }
     ResolveAll();
+    LoadTrainerForGame();
     Toast(std::string(settings.arabic ? "تم الاتصال: " : "Attached: ") + proc.Exe());
     return true;
 }
@@ -138,10 +145,22 @@ void App::ResolveAll() {
 
 void App::Tick() {
     double now = PlatformTime();
+    if (trainerStartAt > 0 && now >= trainerStartAt) { trainerStartAt = -1; StartTrainer(); }
+    if (trainerAutoAt > 0 && now >= trainerAutoAt && !trainerAutoDone) {  // press the keys marked "auto"
+        trainerAutoDone = true;
+        trainerAutoAt = -1;
+        int n = 0;
+        for (size_t i = 0; i < trainer.keys.size(); i++)
+            if (trainer.keys[i].autoPress && trainer.keys[i].vk) { PlatformSendKey(trainer.keys[i].vk, trainer.keys[i].mods); PlatformSleep(120); n++; }
+        if (n) {
+            char b[96];
+            snprintf(b, sizeof(b), settings.arabic ? "التراينر: تفعّلت %d تلقائياً" : "Trainer: %d switched on automatically", n);
+            Toast(b);
+        }
+    }
     bool watching = now - launchTime < 90.0;  // just launched: follow launchers to the real game
     if (proc.Attached() && !proc.Alive()) {
-        proc.Detach();
-        for (auto& e : table.entries) e.active = false;
+        proc.Detach();  // cheats stay armed for the next start
         if (!watching) Toast(settings.arabic ? "اللعبة انغلقت" : "The game closed");
     }
     if (watching) {
@@ -198,14 +217,37 @@ void App::Tick() {
             r.error = "read failed";
         }
     }
+    if (announceApplied) {
+        int applied = 0, armed = 0;
+        for (size_t i = 0; i < table.entries.size(); i++)
+            if (table.entries[i].active && table.entries[i].IsValue()) { armed++; applied += rt[i].resolved ? 1 : 0; }
+        if (armed && applied == armed) {
+            announceApplied = false;
+            char b[96];
+            snprintf(b, sizeof(b), settings.arabic ? "تفعّلت %d تفعيلات تلقائياً" : "%d armed cheats switched on", applied);
+            Toast(b);
+        }
+    }
 }
 
 void App::ToggleEntry(size_t i) {
     if (i >= table.entries.size()) return;
     CtEntry& e = table.entries[i];
     if (!e.IsValue()) return;
-    if (!proc.Attached()) {
-        Toast(settings.arabic ? "اختر اللعبة أولاً" : "Choose the game first");
+    bool ar = settings.arabic;
+    if (!proc.Attached() || !rt[i].resolved) {
+        // no game yet (or not readable yet): arm it, it turns on by itself once the game runs
+        if (!e.active && e.value.empty()) {  // needs a value to put in
+            editIndex = (int)i;
+            editArm = true;
+            editBuf[0] = 0;
+            Toast(ar ? "اكتب القيمة اللي تريدها، وتتفعل أول ما تشتغل اللعبة" : "Type the value you want; it turns on when the game runs");
+            return;
+        }
+        e.active = !e.active;
+        SaveArmedState(i);
+        Toast(e.active ? std::string(ar ? "جاهزة، تتفعل أول ما تشتغل اللعبة: " : "Armed, turns on when the game runs: ") + e.description
+                       : std::string(ar ? "تم إيقاف: " : "Off: ") + e.description);
         return;
     }
     EntryRuntime& r = rt[i];
@@ -219,7 +261,20 @@ void App::ToggleEntry(size_t i) {
         if (e.value.empty()) e.value = r.current;
         proc.WriteValueText(r.addr, e.type, e.showAsHex, e.value);
     }
+    SaveArmedState(i);
     Toast(std::string(e.active ? (settings.arabic ? "تم تفعيل: " : "On: ") : (settings.arabic ? "تم إيقاف: " : "Off: ")) + e.description);
+}
+
+void App::SaveArmedState(size_t i) {
+    if (i >= table.entries.size() || table.entries[i].custom) return;
+    const CtEntry& e = table.entries[i];
+    settings.SaveArmed(table.fileName, EntryKeyId(e), e.active, e.value);
+}
+
+int App::ArmedCount() const {
+    int n = 0;
+    for (auto& e : table.entries) n += e.active && e.IsValue() ? 1 : 0;
+    return n;
 }
 
 bool App::SetEntryValue(size_t i, const std::string& text) {
@@ -228,6 +283,13 @@ bool App::SetEntryValue(size_t i, const std::string& text) {
     uint8_t tmp[8];
     if (!ValueToBytes(e.type, e.showAsHex, text, tmp)) return false;
     e.value = text;
+    if (editArm) {  // value typed before the game runs: arm it
+        editArm = false;
+        e.active = true;
+        SaveArmedState(i);
+        return true;
+    }
+    if (e.active) SaveArmedState(i);
     if (proc.Attached() && rt[i].resolved) {
         if (e.original.empty()) proc.ReadValueText(rt[i].addr, e.type, e.showAsHex, e.original);
         proc.WriteValueText(rt[i].addr, e.type, e.showAsHex, text);
@@ -289,6 +351,17 @@ bool App::OnKeyCaptured(int vk, int mods) {
     int target = captureTarget;
     if (target == -2) return false;
     if (vk == kEsc) { captureTarget = -2; return true; }
+    if (target <= -100) {  // a trainer button: any key the trainer uses, including its own combos
+        size_t ti = (size_t)(-100 - target);
+        if (ti < trainer.keys.size()) {
+            if (vk == kBack || vk == kDel) trainer.keys[ti].vk = trainer.keys[ti].mods = 0;
+            else { trainer.keys[ti].vk = vk; trainer.keys[ti].mods = mods; }
+            SaveTrainer();
+            Toast(std::string(ar ? "زر التراينر: " : "Trainer key: ") + (trainer.keys[ti].vk ? HotkeyName(vk, mods) : std::string("-")));
+        }
+        captureTarget = -2;
+        return true;
+    }
     if (target >= (int)table.entries.size()) { captureTarget = -2; return true; }
     if (vk == kBack || vk == kDel) {
         if (target >= 0) {
@@ -325,7 +398,7 @@ int App::RestoreAll() {
     ResolveAll();
     for (size_t i = 0; i < table.entries.size(); i++) {
         CtEntry& e = table.entries[i];
-        e.active = false;
+        if (e.active) { e.active = false; SaveArmedState(i); }
         if (e.original.empty()) continue;
         if (proc.Attached() && rt[i].resolved && proc.WriteValueText(rt[i].addr, e.type, e.showAsHex, e.original)) n++;
         e.original.clear();
@@ -399,6 +472,8 @@ bool App::LaunchGame(const std::string& exePath, std::string& err) {
         PlatformSleep(50);
     }
     LibraryTouch(exePath, tableLoaded ? table.path : std::string());
+    LoadTrainerForGame();
+    if (!trainer.path.empty() && trainer.autoStart) trainerStartAt = PlatformTime() + 3.0;  // a moment after the game
     GoTo(Screen::Cheats);
     std::string name = BaseName(exePath);
     Toast(std::string(ar ? "تم تشغيل " : "Started ") + name + (tableLoaded ? "" : (ar ? "  ·  استدعِ ملف CT" : "  ·  load a CT file")));
@@ -476,7 +551,7 @@ void App::BrowserEnter(const std::string& dir) {
         browserItems = PlatformDrives();
         return;
     }
-    const char* ext = browseMode == BrowseMode::GameExe ? ".exe" : (browseMode == BrowseMode::OpenCt || browseMode == BrowseMode::SaveCt) ? ".ct" : nullptr;
+    const char* ext = (browseMode == BrowseMode::GameExe || browseMode == BrowseMode::TrainerExe) ? ".exe" : (browseMode == BrowseMode::OpenCt || browseMode == BrowseMode::SaveCt) ? ".ct" : nullptr;
     std::vector<BrowserItem> keep;
     for (auto& it : items) {
         if (it.dir) { keep.push_back(it); continue; }
@@ -510,6 +585,10 @@ void App::BrowserChoose(const BrowserItem& it) {
         case BrowseMode::GameExe:
             browserOpen = false;
             if (!LaunchGame(it.path, err)) Toast(err);
+            break;
+        case BrowseMode::TrainerExe:
+            browserOpen = false;
+            SetTrainerPath(it.path);
             break;
         case BrowseMode::OpenCt:
             browserOpen = false;
@@ -550,12 +629,13 @@ void App::GoTo(Screen s) {
 }
 
 bool App::CanGoBack() const {
-    return showReport || browserOpen || showFolderPick || showProcessPicker || editIndex >= 0 || captureTarget != -2 || !history.empty();
+    return showReport || editTrainerKey >= 0 || browserOpen || showFolderPick || showProcessPicker || editIndex >= 0 || captureTarget != -2 || !history.empty();
 }
 
 void App::GoBack() {
     if (captureTarget != -2) { captureTarget = -2; return; }
     if (showReport) { showReport = false; return; }
+    if (editTrainerKey >= 0) { editTrainerKey = -1; return; }
     if (browserOpen) {  // inside the browser, back goes up one folder first
         if (!browserDir.empty()) BrowserUp();
         else browserOpen = false;
@@ -563,7 +643,7 @@ void App::GoBack() {
     }
     if (showFolderPick) { showFolderPick = false; return; }
     if (showProcessPicker) { showProcessPicker = false; return; }
-    if (editIndex >= 0) { editIndex = -1; return; }
+    if (editIndex >= 0) { editIndex = -1; editArm = false; return; }
     if (!history.empty()) {
         screen = history.back();
         history.pop_back();
@@ -699,4 +779,111 @@ void App::RunReport(bool show) {
     if (!show) return;
     showReport = true;
     browserOpen = showFolderPick = showProcessPicker = false;
+}
+
+// ---- trainer ----------------------------------------------------------------------------------
+std::string App::TrainerGameKey() const {
+    if (proc.Attached()) return LowerAsciiCopy(proc.Exe());
+    if (!currentGamePath.empty()) return LowerAsciiCopy(BaseName(currentGamePath));
+    return std::string();
+}
+
+void App::LoadTrainerForGame() {
+    std::string g = TrainerGameKey();
+    if (g == trainerGame && !trainer.path.empty()) return;
+    Trainer t;
+    if (settings.LoadTrainer(g, t)) { trainer = t; trainerGame = g; }
+    else if (trainer.path.empty() && settings.LoadTrainer("", t)) { trainer = t; trainerGame = ""; }
+}
+
+void App::SaveTrainer() { settings.SaveTrainer(trainerGame, trainer); }
+
+void App::PickTrainer() {
+    if (settings.builtinBrowser) { OpenBrowser(BrowseMode::TrainerExe); return; }
+    std::string path;
+    if (PlatformPickExe(path)) SetTrainerPath(path);
+}
+
+void App::SetTrainerPath(const std::string& path) {
+    trainer.path = path;
+    trainerGame = TrainerGameKey();
+    if (trainer.keys.empty()) TrainerTemplate(0);  // most trainers use the FLiNG keys
+    SaveTrainer();
+    bool ar = settings.arabic;
+    Toast(std::string(ar ? "تم استدعاء التراينر: " : "Trainer added: ") + BaseName(path));
+}
+
+bool App::TrainerRunning() const {
+    return !trainer.path.empty() && FindProcessByName(BaseName(trainer.path)) != 0;
+}
+
+void App::StartTrainer() {
+    if (trainer.path.empty()) return;
+    if (TrainerRunning()) return;
+    unsigned long pid = 0;
+    std::string err;
+    if (PlatformLaunch(trainer.path, pid, err)) {
+        trainerAutoDone = false;
+        trainerAutoAt = PlatformTime() + 12.0;  // the trainer finds the game, then the auto keys are pressed
+        Toast(std::string(settings.arabic ? "تم تشغيل التراينر: " : "Trainer started: ") + BaseName(trainer.path));
+    } else {
+        Toast(err);
+    }
+}
+
+void App::PressTrainerKey(size_t i) {
+    if (i >= trainer.keys.size() || !trainer.keys[i].vk) return;
+    const TrainerKey& k = trainer.keys[i];
+    PlatformSendKey(k.vk, k.mods);
+    bool ar = settings.arabic;
+    Toast(std::string(ar ? "ضغط " : "Pressed ") + HotkeyName(k.vk, k.mods) + "  ·  " + k.name + (TrainerRunning() ? "" : (ar ? "  (التراينر مو شغال)" : "  (trainer not running)")));
+}
+
+void App::TrainerTemplate(int kind) {
+    bool ar = settings.arabic;
+    trainer.keys.clear();
+    const int kNum0 = 0x60, kF1 = 0x70;
+    if (kind == 0) {  // FLiNG: Num1..Num0 then Ctrl+Num1..Num5
+        for (int i = 1; i <= 10; i++) {
+            TrainerKey k;
+            k.vk = kNum0 + (i % 10);
+            k.name = std::string(ar ? "تفعيل " : "Cheat ") + std::to_string(i);
+            trainer.keys.push_back(k);
+        }
+        for (int i = 1; i <= 5; i++) {
+            TrainerKey k;
+            k.vk = kNum0 + i;
+            k.mods = 2;
+            k.name = std::string(ar ? "تفعيل " : "Cheat ") + std::to_string(10 + i);
+            trainer.keys.push_back(k);
+        }
+    } else {
+        for (int i = 0; i < 12; i++) {
+            TrainerKey k;
+            k.vk = kF1 + i;
+            k.name = std::string(ar ? "تفعيل " : "Cheat ") + std::to_string(i + 1);
+            trainer.keys.push_back(k);
+        }
+    }
+    SaveTrainer();
+}
+
+void App::AddTrainerKey() {
+    TrainerKey k;
+    k.name = std::string(settings.arabic ? "تفعيل " : "Cheat ") + std::to_string(trainer.keys.size() + 1);
+    trainer.keys.push_back(k);
+    SaveTrainer();
+    captureTarget = -100 - (int)(trainer.keys.size() - 1);  // pick its key right away
+}
+
+void App::RemoveTrainerKey(size_t i) {
+    if (i >= trainer.keys.size()) return;
+    trainer.keys.erase(trainer.keys.begin() + (long)i);
+    SaveTrainer();
+}
+
+void App::RemoveTrainer() {
+    trainer = Trainer();
+    SaveTrainer();
+    Toast(settings.arabic ? "تم حذف التراينر" : "Trainer removed");
 }

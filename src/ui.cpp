@@ -357,6 +357,36 @@ void DrawCtCard(float W, float y) {
     if (Button("##loadct", ImVec2(ln.End(0, bw), y + Sc(15)), ImVec2(bw, Sc(36)), A->Tr("استدعاء CT", "Load CT"))) A->LoadCtDialog();
 }
 
+void DrawTrainerCard(float W, float y) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p(Sc(20), y), sz(W - Sc(40), Sc(58));
+    bool has = !A->trainer.path.empty();
+    bool running = has && A->TrainerRunning();
+    Card(dl, p, sz, running ? kGreen : kBorder, running ? 150 : 255);
+    Lane ln{p.x + Sc(14), p.x + sz.x - Sc(14), A->Rtl()};
+    float is = Sc(26);
+    IconPad(dl, ImVec2(ln.Start(0, is), y + (sz.y - is) / 2), is, Hex(0xFFC857));
+    float tx = is + Sc(10);
+    float bw = Sc(92);
+    float maxw = ln.Width() - tx - bw - Sc(44);
+    bool ar = A->settings.arabic;
+    if (!has) {
+        TextStart(dl, ln, tx, y + Sc(9), A->fontBold, 14, kText, A->Tr("التراينر", "Trainer"));
+        TextStart(dl, ln, tx, y + Sc(31), A->fontRegular, 11.5f, kMuted,
+                  A->Vis(Fit(ar ? "مثل FLiNG: البرنامج يضغط أزراره بدالك" : "Like FLiNG: CT.ENGINE presses its keys for you", A->fontRegular, 11.5f, ln.Width() - tx - bw - Sc(10))));
+        if (Button("##trpick", ImVec2(ln.End(0, bw), y + Sc(12)), ImVec2(bw, Sc(34)), A->Tr("استدعاء تراينر", "Add trainer"))) A->PickTrainer();
+        return;
+    }
+    TextStart(dl, ln, tx, y + Sc(9), A->fontBold, 14, kText, A->Vis(Fit(BaseName(A->trainer.path), A->fontBold, 14, maxw)));
+    char b[96];
+    snprintf(b, sizeof(b), ar ? "%zu أزرار  ·  %s" : "%zu keys  ·  %s", A->trainer.keys.size(), running ? (ar ? "شغال" : "running") : (ar ? "مو شغال" : "not running"));
+    TextStart(dl, ln, tx, y + Sc(31), A->fontRegular, 11.5f, running ? kGreen : kMuted, A->Vis(b));
+    if (IconButton("##trdel", ImVec2(ln.End(0, Sc(32)), y + Sc(13)), Sc(32), IconX)) A->RemoveTrainer();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", A->Tr("حذف التراينر", "Remove the trainer"));
+    if (Button("##trrun", ImVec2(ln.End(Sc(40), bw), y + Sc(12)), ImVec2(bw, Sc(34)), running ? A->Tr("شغال", "Running") : A->Tr("تشغيل", "Start"), running ? 1 : 0, !running))
+        A->StartTrainer();
+}
+
 std::string TypeLabel(VarType t) {
     if (!A->settings.arabic) return VarTypeName(t);
     switch (t) {
@@ -377,11 +407,71 @@ std::string EntrySub(size_t i) {
     if (e.type == VarType::Script) return ar ? "سكربت Auto Assembler (غير مدعوم بعد)" : "Auto Assembler script (not supported yet)";
     if (!e.IsValue()) return std::string(ar ? "نوع غير مدعوم: " : "Unsupported type: ") + e.typeText;
     std::string s;
-    if (!A->proc.Attached()) s = ar ? "غير متصل" : "Not attached";
+    if (!A->proc.Attached() && e.active) s = std::string(ar ? "جاهزة، تتفعل أول ما تشتغل اللعبة: " : "Armed, turns on when the game runs: ") + e.value;
+    else if (!A->proc.Attached()) s = ar ? "اضغط حتى تجهّزها قبل اللعبة" : "Tap to arm it before the game";
     else if (!r.resolved) s = std::string(ar ? "خطأ: " : "Error: ") + r.error;
     else if (e.active) s = std::string(ar ? "مثبتة على " : "Locked at ") + e.value;
     else s = std::string(ar ? "القيمة الحالية " : "Current ") + (r.current.empty() ? "?" : r.current);
     return s + "  ·  " + TypeLabel(e.type);
+}
+
+void DrawTrainerKeys(ImDrawList* dl, float cw, bool rtl) {
+    bool ar = A->settings.arabic;
+    ImVec2 hp = ImGui::GetCursorScreenPos();
+    Lane hl{hp.x, hp.x + cw, rtl};
+    float gw = TextStart(dl, hl, Sc(4), hp.y + Sc(6), A->fontBold, 14, 0xFFC857, A->Tr("أزرار التراينر", "Trainer keys"));
+    float lx0 = rtl ? hl.l : hl.l + gw + Sc(14), lx1 = rtl ? hl.r - gw - Sc(14) : hl.r;
+    dl->AddLine(ImVec2(lx0, hp.y + Sc(16)), ImVec2(lx1, hp.y + Sc(16)), Hex(0xFFC857, 60), Sc(1));
+    ImGui::Dummy(ImVec2(cw, Sc(32)));
+    int removeAt = -1;
+    for (size_t i = 0; i < A->trainer.keys.size(); i++) {
+        TrainerKey& k = A->trainer.keys[i];
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        float rh = Sc(58);
+        ImGui::PushID(1000 + (int)i);
+        Card(dl, p, ImVec2(cw, rh), k.autoPress ? 0xFFC857 : kBorder, k.autoPress ? 130 : 255);
+        Lane in{p.x + Sc(12), p.x + cw - Sc(12), rtl};
+        float pw = Sc(58);
+        if (Button("##press", ImVec2(in.End(0, pw), p.y + (rh - Sc(34)) / 2), ImVec2(pw, Sc(34)), A->Tr("ضغط", "Press"), 0, k.vk != 0)) A->PressTrainerKey(i);
+        float used = pw + Sc(8);
+        if (Toggle("##auto", ImVec2(in.End(used, Sc(40)), p.y + (rh - Sc(22)) / 2), k.autoPress, true, 40, 22)) { k.autoPress = !k.autoPress; A->SaveTrainer(); }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", A->Tr("ينضغط تلقائياً بعد تشغيل اللعبة", "Pressed automatically after the game starts"));
+        used += Sc(48);
+        bool capturing = A->captureTarget == -100 - (int)i;
+        std::string hk = capturing ? std::string(A->Tr("اضغط زر…", "Press a key…")) : k.vk ? HotkeyName(k.vk, k.mods) : std::string(A->Tr("+ زر", "+ key"));
+        ImVec2 ts = TextSize(A->fontBold, Sc(11), hk.c_str());
+        float chW = ts.x + Sc(14), chH = Sc(24);
+        ImVec2 cpos(in.End(used, chW), p.y + (rh - chH) / 2);
+        if (Hit("##tkey", cpos, ImVec2(chW, chH))) A->captureTarget = capturing ? -2 : -100 - (int)i;
+        dl->AddRectFilled(cpos, ImVec2(cpos.x + chW, cpos.y + chH), capturing ? Hex(Accent(), 140) : Hex(0x1A1E38), Sc(7));
+        dl->AddRect(cpos, ImVec2(cpos.x + chW, cpos.y + chH), capturing ? Hex(Accent()) : Hex(0x2E3456), Sc(7), 0, Sc(1));
+        Text(dl, A->fontBold, 11, ImVec2(cpos.x + Sc(7), cpos.y + (chH - ts.y) / 2), k.vk ? 0xC9CEEA : kMuted, hk.c_str());
+        used += chW + Sc(8);
+        float maxw = in.Width() - used;
+        TextStart(dl, in, 0, p.y + Sc(9), A->fontBold, 14, kText, A->Vis(Fit(k.name, A->fontBold, 14, maxw)));
+        TextStart(dl, in, 0, p.y + Sc(33), A->fontRegular, 11.5f, k.autoPress ? 0xFFC857 : kMuted,
+                  A->Vis(Fit(k.autoPress ? (ar ? "تلقائي بعد التشغيل" : "auto after start") : (ar ? "اضغط الاسم حتى تغيّره" : "tap the name to rename"), A->fontRegular, 11.5f, maxw)));
+        if (Hit("##tname", ImVec2(rtl ? in.r - maxw : in.l, p.y), ImVec2(maxw, rh))) {
+            A->editTrainerKey = (int)i;
+            snprintf(A->editBuf, sizeof(A->editBuf), "%s", k.name.c_str());
+        }
+        ImGui::PopID();
+        ImGui::SetCursorScreenPos(p);
+        ImGui::Dummy(ImVec2(cw, rh + Sc(6)));
+    }
+    (void)removeAt;
+    // footer: add a key, templates, start with the game
+    ImVec2 fp = ImGui::GetCursorScreenPos();
+    float third = (cw - Sc(16)) / 3;
+    Lane fl{fp.x, fp.x + cw, rtl};
+    if (Button("##tadd", ImVec2(fl.Start(0, third), fp.y), ImVec2(third, Sc(34)), A->Tr("+ زر", "+ key"), 1)) A->AddTrainerKey();
+    if (Button("##tfling", ImVec2(fl.Start(third + Sc(8), third), fp.y), ImVec2(third, Sc(34)), A->Tr("قالب FLiNG", "FLiNG keys"), 1)) A->TrainerTemplate(0);
+    if (Button("##tfkeys", ImVec2(fl.Start(2 * third + Sc(16), third), fp.y), ImVec2(third, Sc(34)), "F1 - F12", 1)) A->TrainerTemplate(1);
+    float ay = fp.y + Sc(44);
+    TextStart(dl, fl, 0, ay + Sc(4), A->fontRegular, 12.5f, kText, A->Tr("يشتغل ويه اللعبة", "Start with the game"));
+    if (Toggle("##tauto", ImVec2(fl.End(0, Sc(46)), ay), A->trainer.autoStart, true, 46, 26)) { A->trainer.autoStart = !A->trainer.autoStart; A->SaveTrainer(); }
+    ImGui::SetCursorScreenPos(fp);
+    ImGui::Dummy(ImVec2(cw, Sc(80)));
 }
 
 void DrawCheatList(float W, float y, float h) {
@@ -451,7 +541,7 @@ void DrawCheatList(float W, float y, float h) {
         Lane in{row.l + Sc(14), row.r - Sc(14), rtl};
         // toggle + hotkey chip at the end side
         float tgW = Sc(52), tgH = Sc(30);
-        if (Toggle("##tg", ImVec2(in.End(0, tgW), p.y + (rh - tgH) / 2), e.active, usable && A->proc.Attached())) A->ToggleEntry(i);
+        if (Toggle("##tg", ImVec2(in.End(0, tgW), p.y + (rh - tgH) / 2), e.active, usable)) A->ToggleEntry(i);
         float used = tgW + Sc(10);
         if (usable) {
             bool capturing = A->captureTarget == (int)i;
@@ -489,6 +579,7 @@ void DrawCheatList(float W, float y, float h) {
         ImGui::Dummy(ImVec2(cw, rh + Sc(8)));
         ImGui::PopID();
     }
+    if (!A->trainer.path.empty()) DrawTrainerKeys(dl, cw, rtl);
     ImGui::EndChild();
 }
 
@@ -496,7 +587,8 @@ void DrawCheatsScreen(float W, float H) {
     float y = Sc(kHeaderH);
     DrawStatusCard(W, y);
     DrawCtCard(W, y + Sc(76));
-    float ly = y + Sc(158);
+    DrawTrainerCard(W, y + Sc(152));
+    float ly = y + Sc(222);
     DrawCheatList(W, ly, H - Sc(kNavH) - ly - Sc(8));
 }
 
@@ -759,6 +851,7 @@ void DrawBrowser(float W, float H) {
         case BrowseMode::GameFolder: title = A->Tr("اختار مجلد اللعبة", "Choose the game folder"); break;
         case BrowseMode::OpenCt: title = A->Tr("اختار ملف CT", "Choose a CT file"); break;
         case BrowseMode::SaveCt: title = A->Tr("حفظ ملف CT", "Save a CT file"); break;
+        case BrowseMode::TrainerExe: title = A->Tr("اختار ملف التراينر (exe)", "Choose the trainer exe"); break;
     }
     TextStart(fg, in, 0, p.y + Sc(14), A->fontBold, 16, kText, title);
     if (IconButton("##bclose", ImVec2(in.End(0, Sc(34)), p.y + Sc(8)), Sc(34), IconX)) { A->browserOpen = false; return; }
@@ -1189,7 +1282,8 @@ void DrawEditPopup(float W, float H) {
     Lane in{p.x + Sc(16), p.x + sz.x - Sc(16), rtl};
     CtEntry& e = A->table.entries[(size_t)A->editIndex];
     TextStart(dl, in, 0, p.y + Sc(16), A->fontBold, 16, kText, A->Vis(Fit(e.description, A->fontBold, 16, in.Width())));
-    std::string sub = std::string(A->settings.arabic ? "القيمة الجديدة: " : "New value: ") + TypeLabel(e.type);
+    std::string sub = A->editArm ? std::string(A->settings.arabic ? "القيمة اللي تتثبت لمن تشتغل اللعبة: " : "Value to lock when the game runs: ") + TypeLabel(e.type)
+                                 : std::string(A->settings.arabic ? "القيمة الجديدة: " : "New value: ") + TypeLabel(e.type);
     TextStart(dl, in, 0, p.y + Sc(44), A->fontRegular, 12.5f, kMuted, A->Vis(sub));
     static int focusFrames = 0;
     if (!ImGui::IsAnyItemActive() && focusFrames < 2) { ImGui::SetKeyboardFocusHere(0); focusFrames++; }
@@ -1204,7 +1298,35 @@ void DrawEditPopup(float W, float H) {
         if (A->SetEntryValue((size_t)A->editIndex, A->editBuf)) { A->editIndex = -1; focusFrames = 0; A->Toast(A->settings.arabic ? "تم حفظ القيمة" : "Value saved"); }
         else A->Toast(A->settings.arabic ? "قيمة غير صحيحة" : "Invalid value");
     }
-    if (cancel || ImGui::IsKeyPressed(ImGuiKey_Escape)) { A->editIndex = -1; focusFrames = 0; }
+    if (cancel || ImGui::IsKeyPressed(ImGuiKey_Escape)) { A->editIndex = -1; A->editArm = false; focusFrames = 0; }
+}
+
+void DrawTrainerName(float W, float H) {
+    if (A->editTrainerKey < 0 || A->editTrainerKey >= (int)A->trainer.keys.size()) { A->editTrainerKey = -1; return; }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    bool rtl = A->Rtl();
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(4, 5, 10, 200), Sc(22));
+    ImVec2 sz(W - Sc(48), Sc(184)), p(Sc(24), (H - Sc(184)) / 2);
+    dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(kBg), Sc(18));
+    dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(0xFFC857, 160), Sc(18), 0, Sc(1));
+    Lane in{p.x + Sc(16), p.x + sz.x - Sc(16), rtl};
+    TextStart(dl, in, 0, p.y + Sc(16), A->fontBold, 16, kText, A->Tr("اسم زر التراينر", "Trainer key name"));
+    TextStart(dl, in, 0, p.y + Sc(42), A->fontRegular, 12, kMuted, A->Tr("مثلاً: صحة لا نهائية", "e.g. Infinite health"));
+    ImGui::SetCursorScreenPos(ImVec2(in.l, p.y + Sc(68)));
+    ImGui::SetNextItemWidth(in.Width());
+    bool enter = ImGui::InputText("##tn", A->editBuf, sizeof(A->editBuf), ImGuiInputTextFlags_EnterReturnsTrue);
+    float bw = (in.Width() - Sc(16)) / 3;
+    size_t i = (size_t)A->editTrainerKey;
+    if (Button("##tnsave", ImVec2(in.Start(0, bw), p.y + Sc(120)), ImVec2(bw, Sc(40)), A->Tr("حفظ", "Save")) || enter) {
+        A->trainer.keys[i].name = A->editBuf;
+        A->SaveTrainer();
+        A->editTrainerKey = -1;
+    } else if (Button("##tndel", ImVec2(in.Start(bw + Sc(8), bw), p.y + Sc(120)), ImVec2(bw, Sc(40)), A->Tr("حذف الزر", "Delete"), 2)) {
+        A->RemoveTrainerKey(i);
+        A->editTrainerKey = -1;
+    } else if (Button("##tncancel", ImVec2(in.Start(2 * bw + Sc(16), bw), p.y + Sc(120)), ImVec2(bw, Sc(40)), A->Tr("إلغاء", "Cancel"), 1)) {
+        A->editTrainerKey = -1;
+    }
 }
 
 void DrawToast(float W, float H) {
@@ -1281,7 +1403,7 @@ void UiDrawPanel(App& a) {
     float W = io.DisplaySize.x, H = io.DisplaySize.y;
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImVec2(W, H));
-    bool escBack = ImGui::IsKeyPressed(ImGuiKey_Escape) && a.editIndex < 0 && a.captureTarget == -2 && !io.WantTextInput;
+    bool escBack = ImGui::IsKeyPressed(ImGuiKey_Escape) && a.editIndex < 0 && a.editTrainerKey < 0 && a.captureTarget == -2 && !io.WantTextInput;
     ImGui::PushFont(a.fontRegular, 15 * a.scale);
     ImGui::Begin("##panel", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground |
                                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
@@ -1289,7 +1411,7 @@ void UiDrawPanel(App& a) {
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), Hex(kBg), Sc(22));
     dl->AddRect(ImVec2(0.5f, 0.5f), ImVec2(W - 0.5f, H - 0.5f), Hex(Accent(), 70), Sc(22), 0, Sc(1));
     DrawHeader(W);
-    bool modal = a.showProcessPicker || a.editIndex >= 0 || a.showFolderPick || a.browserOpen || a.showReport;
+    bool modal = a.showProcessPicker || a.editIndex >= 0 || a.showFolderPick || a.browserOpen || a.showReport || a.editTrainerKey >= 0;
     if (modal) ImGui::BeginDisabled();
     switch (a.screen) {
         case Screen::Cheats: DrawCheatsScreen(W, H); break;
@@ -1306,6 +1428,7 @@ void UiDrawPanel(App& a) {
         // its own window on top: it receives every click, so nothing behind it can be pressed
         ImGui::Begin("##overlay", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings);
         if (a.showReport) DrawReport(W, H);
+        else if (a.editTrainerKey >= 0) DrawTrainerName(W, H);
         else if (a.browserOpen) DrawBrowser(W, H);
         else if (a.showFolderPick) DrawFolderPick(W, H);
         else if (a.showProcessPicker) DrawProcessPicker(W, H);
@@ -1356,7 +1479,7 @@ void UiDrawBubble(App& a) {
 
 // ---- mini panel over the game ------------------------------------------------------
 static int MiniRows(App& a, int* groups) {
-    int rows = 0, g = 0;
+    int rows = a.trainer.path.empty() ? 0 : (int)a.trainer.keys.size(), g = a.trainer.path.empty() ? 0 : 1;
     for (auto& e : a.table.entries) {
         if (e.IsValue()) rows++;
         else if (e.type == VarType::Group) g++;
@@ -1418,7 +1541,7 @@ void UiDrawMini(App& a) {
     ImGui::BeginChild("##mlist", ImVec2(W - Sc(16), H - Sc(84) - footer), 0, ImGuiWindowFlags_NoBackground);
     ImDrawList* cdl = ImGui::GetWindowDrawList();
     float cw = ImGui::GetContentRegionAvail().x;
-    if (!a.tableLoaded || MiniRows(a, nullptr) == 0) {
+    if (MiniRows(a, nullptr) == 0) {
         const char* m = a.Tr("ماكو تفعيلات. افتح اللوحة واستدعِ ملف CT", "No cheats. Open the panel and load a CT file");
         ImVec2 o = ImGui::GetCursorScreenPos();
         bool scriptsOnly = a.tableLoaded && a.table.scriptCount > 0;
@@ -1446,7 +1569,7 @@ void UiDrawMini(App& a) {
         float rh = Sc(46);
         Card(cdl, rp, ImVec2(cw, rh), e.active ? acc : kBorder, e.active ? 120 : 255);
         Lane in{rp.x + Sc(12), rp.x + cw - Sc(12), rtl};
-        if (Toggle("##t", ImVec2(in.End(0, Sc(46)), rp.y + (rh - Sc(26)) / 2), e.active, on, 46, 26)) a.ToggleEntry(i);
+        if (Toggle("##t", ImVec2(in.End(0, Sc(46)), rp.y + (rh - Sc(26)) / 2), e.active, true, 46, 26)) a.ToggleEntry(i);
         float maxw = in.Width() - Sc(56);
         std::string val;
         if (e.hotkeyVk) val = HotkeyName(e.hotkeyVk, e.hotkeyMods) + "  ·  ";
@@ -1457,6 +1580,27 @@ void UiDrawMini(App& a) {
         ImGui::PopID();
         ImGui::SetCursorScreenPos(rp);
         ImGui::Dummy(ImVec2(cw, rh + Sc(6)));
+    }
+    if (!a.trainer.path.empty()) {
+        ImVec2 hp = ImGui::GetCursorScreenPos();
+        TextStart(cdl, Lane{hp.x + Sc(4), hp.x + cw - Sc(4), rtl}, Sc(4), hp.y + Sc(5), a.fontBold, 12.5f, 0xFFC857, a.Tr("التراينر", "Trainer"));
+        ImGui::Dummy(ImVec2(cw, Sc(28)));
+        for (size_t i = 0; i < a.trainer.keys.size(); i++) {
+            const TrainerKey& k = a.trainer.keys[i];
+            ImVec2 rp = ImGui::GetCursorScreenPos();
+            float rh = Sc(46);
+            ImGui::PushID(2000 + (int)i);
+            Card(cdl, rp, ImVec2(cw, rh));
+            Lane in{rp.x + Sc(12), rp.x + cw - Sc(12), rtl};
+            float pw = Sc(54);
+            if (Button("##mp", ImVec2(in.End(0, pw), rp.y + (rh - Sc(30)) / 2), ImVec2(pw, Sc(30)), a.Tr("ضغط", "Press"), 0, k.vk != 0)) a.PressTrainerKey(i);
+            float maxw = in.Width() - pw - Sc(10);
+            TextStart(cdl, in, 0, rp.y + Sc(6), a.fontBold, 13.5f, kText, a.Vis(Fit(k.name, a.fontBold, 13.5f, maxw)));
+            TextStart(cdl, in, 0, rp.y + Sc(26), a.fontRegular, 11, kMuted, (k.vk ? HotkeyName(k.vk, k.mods) : std::string("-")).c_str());
+            ImGui::PopID();
+            ImGui::SetCursorScreenPos(rp);
+            ImGui::Dummy(ImVec2(cw, rh + Sc(6)));
+        }
     }
     ImGui::EndChild();
     // footer

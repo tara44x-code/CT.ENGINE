@@ -20,7 +20,7 @@ struct BrowserItem {
     bool dir = false;
     long long size = 0;
 };
-enum class BrowseMode { GameExe, GameFolder, OpenCt, SaveCt };
+enum class BrowseMode { GameExe, GameFolder, OpenCt, SaveCt, TrainerExe };
 
 struct EntryRuntime {
     bool resolved = false;
@@ -46,6 +46,16 @@ struct App {
     int scanType = 0;  // index into scan type list
     int nextMode = 0;
     int editIndex = -1;  // entry being edited
+    bool editArm = false;
+    int editTrainerKey = -1;  // trainer button being renamed
+
+    // trainer (an exe like FLiNG's that listens to keys): CT.ENGINE runs it and presses its keys
+    Trainer trainer;
+    std::string trainerGame;       // whose trainer is loaded ("" = global)
+    double trainerStartAt = -1;    // start it this many seconds after the game
+    double trainerAutoAt = -1;     // press the auto keys at this time
+    bool trainerAutoDone = false;  // switch the entry on after its value is saved (armed before the game starts)
+    bool announceApplied = false;  // say once how many armed cheats were applied after attaching
     char editBuf[64] = {0};
 
     // games started from CT.ENGINE
@@ -100,6 +110,21 @@ struct App {
     void TryAutoAttach();
     void Tick();  // ~10 times per second: resolve, freeze, refresh values
     void ToggleEntry(size_t i);
+    void SaveArmedState(size_t i);
+    // trainer
+    std::string TrainerGameKey() const;
+    void LoadTrainerForGame();
+    void SaveTrainer();
+    void PickTrainer();
+    void SetTrainerPath(const std::string& path);
+    bool TrainerRunning() const;
+    void StartTrainer();
+    void PressTrainerKey(size_t i);
+    void TrainerTemplate(int kind);  // 0 FLiNG numpad, 1 F1..F12
+    void AddTrainerKey();
+    void RemoveTrainerKey(size_t i);
+    void RemoveTrainer();
+    int ArmedCount() const;
     bool SetEntryValue(size_t i, const std::string& text);
     void AddScanResult(uint64_t addr);
     int ActiveCount() const;
@@ -173,6 +198,8 @@ bool PlatformLaunchExited(unsigned long pid, unsigned long& exitCode);  // only 
 void PlatformLog(const std::string& line);
 std::string PlatformDiagnostics();                 // system, window, drawing, shortcuts, input events, log tail
 std::vector<std::string> PlatformReportDirs();     // where to save "CT error.txt"
+// presses a key for a trainer (gives the game the focus first, so trainers that only listen in-game work)
+bool PlatformSendKey(int vk, int mods);  // false if Windows refused the key presses
 void PlatformInputStats(int& msgPresses, int& pollPresses, int& pollTaps, int& miniOpens);                                // full exe path of a process
 unsigned long long PlatformExeIcon(const std::string& exe);                         // ImTextureID, 0 if none
 bool PlatformListDir(const std::string& dir, std::vector<BrowserItem>& out);       // folders and files, unsorted

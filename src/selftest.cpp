@@ -172,7 +172,16 @@ int RunLaunchTest(App& a, const std::wstring& exePath, const std::wstring& logPa
     std::string ct = a.FindCtFor(exe);
     Log("  CT found: %s", ct.c_str());
     Expect(LowerAsciiCopy(BaseName(ct)) == "testgame.ct", "CT next to the game is found");
+    a.settings.SaveArmed("TestGame.CT", "2:Money", false, "");  // start clean
     std::string err;
+    // arm Money before the game exists: it must be applied by itself once the game runs
+    Expect(a.LoadCt(ct, err), "load the CT before the game");
+    int m = FindEntry(a, "Money");
+    if (m >= 0) {
+        a.table.entries[(size_t)m].value = "4242";
+        a.ToggleEntry((size_t)m);
+        Expect(a.table.entries[(size_t)m].active && !a.proc.Attached(), "Money armed before the game starts");
+    }
     Expect(a.LaunchGame(exe, err), "start the game from CT.ENGINE");
     if (!err.empty()) Log("  error: %s", err.c_str());
     Expect(a.tableLoaded && a.table.fileName == "TestGame.CT", "its CT loaded automatically");
@@ -183,6 +192,21 @@ int RunLaunchTest(App& a, const std::wstring& exePath, const std::wstring& logPa
     Ticks(a, 5);
     int health = FindEntry(a, "Health");
     Expect(health >= 0 && a.rt[(size_t)health].resolved && !a.rt[(size_t)health].current.empty(), "reads Health from the started game");
+    if (m >= 0) {
+        Log("  Money after start: %s", a.rt[(size_t)m].current.c_str());
+        Expect(a.rt[(size_t)m].current == "4242", "armed Money applied automatically after start");
+    }
+    // a trainer key: TestGame adds 10 ammo on Num1, like a trainer listening to its keys
+    int ammo = FindEntry(a, "Ammo");
+    if (ammo >= 0) {
+        int before = atoi(a.rt[(size_t)ammo].current.c_str());
+        bool sent = PlatformSendKey(0x61 /* Num1 */, 0);
+        Ticks(a, 6);
+        int after = atoi(a.rt[(size_t)ammo].current.c_str());
+        Log("  ammo before=%d after=%d sent=%d", before, after, sent ? 1 : 0);
+        if (sent) Expect(after == before + 10, "trainer key press reaches the game (Num1 = +10 ammo)");
+        else Log("WARN  SendInput refused here (no input desktop); key test skipped");
+    }
     Expect(!a.settings.library.empty() && LowerAsciiCopy(a.settings.library[0].path) == LowerAsciiCopy(exe) &&
                LowerAsciiCopy(BaseName(a.settings.library[0].ct)) == "testgame.ct",
            "game added to the library with its CT");

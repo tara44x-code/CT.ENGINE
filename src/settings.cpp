@@ -4,6 +4,7 @@
 #include "winutil.h"
 
 #include <cstdio>
+#include <cstdlib>
 
 static std::wstring IniPath() { return ExeDir() + L"\\CT.ENGINE.ini"; }
 
@@ -114,6 +115,54 @@ bool Settings::LoadEntryKey(const std::string& ctName, const std::string& entryK
 
 void Settings::SaveEntryKey(const std::string& ctName, const std::string& entryKey, int vk, int mods) const {
     PutStr(L"keys", KeyId(ctName, entryKey).c_str(), std::to_string(mods) + ":" + std::to_string(vk));
+}
+
+bool Settings::LoadArmed(const std::string& ctName, const std::string& entryKey, std::string& value) const {
+    std::string v = GetStr(L"armed", KeyId(ctName, entryKey).c_str());
+    if (v.size() < 2 || v[0] != '1' || v[1] != '|') return false;
+    value = v.substr(2);
+    return true;
+}
+
+void Settings::SaveArmed(const std::string& ctName, const std::string& entryKey, bool on, const std::string& value) const {
+    if (on) PutStr(L"armed", KeyId(ctName, entryKey).c_str(), "1|" + value);
+    else WritePrivateProfileStringW(L"armed", KeyId(ctName, entryKey).c_str(), nullptr, IniPath().c_str());
+}
+
+static std::wstring TrainerSection(const std::string& game) { return L"trainer " + ToWide(LowerAscii(game.empty() ? "global" : game)); }
+
+bool Settings::LoadTrainer(const std::string& game, Trainer& t) const {
+    std::wstring sec = TrainerSection(game);
+    t = Trainer();
+    t.path = GetStr(sec.c_str(), L"path");
+    if (t.path.empty()) return false;
+    t.autoStart = GetStr(sec.c_str(), L"auto_start") != "0";
+    int n = atoi(GetStr(sec.c_str(), L"count").c_str());
+    for (int i = 0; i < n && i < 64; i++) {
+        TrainerKey k;
+        k.name = GetStr(sec.c_str(), (L"name" + std::to_wstring(i)).c_str());
+        int a = 0, m = 0, v = 0;
+        sscanf(GetStr(sec.c_str(), (L"key" + std::to_wstring(i)).c_str()).c_str(), "%d:%d:%d", &m, &v, &a);
+        k.mods = m & 7;
+        k.vk = v;
+        k.autoPress = a != 0;
+        t.keys.push_back(k);
+    }
+    return true;
+}
+
+void Settings::SaveTrainer(const std::string& game, const Trainer& t) const {
+    std::wstring sec = TrainerSection(game);
+    WritePrivateProfileStringW(sec.c_str(), nullptr, nullptr, IniPath().c_str());
+    if (t.path.empty()) return;
+    PutStr(sec.c_str(), L"path", t.path);
+    PutStr(sec.c_str(), L"auto_start", t.autoStart ? "1" : "0");
+    PutStr(sec.c_str(), L"count", std::to_string(t.keys.size()));
+    for (size_t i = 0; i < t.keys.size(); i++) {
+        PutStr(sec.c_str(), (L"name" + std::to_wstring(i)).c_str(), t.keys[i].name);
+        PutStr(sec.c_str(), (L"key" + std::to_wstring(i)).c_str(),
+               std::to_string(t.keys[i].mods) + ":" + std::to_string(t.keys[i].vk) + ":" + (t.keys[i].autoPress ? "1" : "0"));
+    }
 }
 
 bool RunningUnderWine() {

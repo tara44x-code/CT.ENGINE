@@ -4,6 +4,7 @@
 //   Ammo    : goes down when you press SPACE in the console
 //   Money   : 500
 //   Speed   : 1.0 (float)
+//   Num1    : +10 ammo (acts like a trainer key)
 //   Run speed: float behind a pointer chain  [TestGame.exe+data+10] -> +10 -> +C
 //
 // Options (used by the automated tests):
@@ -59,7 +60,13 @@ int main(int argc, char** argv) {
     DWORD start = GetTickCount();
     DWORD lastPrint = 0;
     for (;;) {
-        Sleep(200);
+        for (int t = 0; t < 4; t++) {  // check keys often, a key press is short
+            Sleep(50);
+            bool n = (GetAsyncKeyState(VK_NUMPAD1) & 0x8000) != 0;
+            static bool was = false;
+            if (n && !was) { g_data.ammo = g_data.ammo + 10; printf("Num1: +10 ammo\n"); }
+            was = n;
+        }
         if (g_data.health > 0) g_data.health = g_data.health - 1;
         else g_data.health = 100;
         if (_kbhit() && _getch() == ' ' && g_data.ammo > 0) g_data.ammo = g_data.ammo - 1;

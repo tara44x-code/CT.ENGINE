@@ -8,6 +8,18 @@ struct LibraryGame {
     std::string ct;    // CT table used with it ("" if none yet)
 };
 
+struct TrainerKey {
+    std::string name;
+    int vk = 0, mods = 0;  // the key the trainer listens to
+    bool autoPress = false;  // pressed by itself after the game starts
+};
+
+struct Trainer {
+    std::string path;  // trainer exe ("" = none)
+    std::vector<TrainerKey> keys;
+    bool autoStart = true;  // start it together with the game
+};
+
 struct Settings {
     int theme = 0;            // 0 cyan, 1 pink, 2 green, 3 purple
     int bubbleSize = 60;      // px
@@ -37,6 +49,12 @@ struct Settings {
     // cheat keys chosen by the user, remembered per CT file and entry. returns false if none saved
     bool LoadEntryKey(const std::string& ctName, const std::string& entryKey, int& vk, int& mods) const;
     void SaveEntryKey(const std::string& ctName, const std::string& entryKey, int vk, int mods) const;
+    // cheats switched on before the game starts: applied automatically, remembered per CT file
+    // trainer remembered per game (by game exe name; "global" when no game is known)
+    bool LoadTrainer(const std::string& game, Trainer& t) const;
+    void SaveTrainer(const std::string& game, const Trainer& t) const;
+    bool LoadArmed(const std::string& ctName, const std::string& entryKey, std::string& value) const;
+    void SaveArmed(const std::string& ctName, const std::string& entryKey, bool on, const std::string& value) const;
 };
 
 void ApplyStartWithWindows(bool on);
