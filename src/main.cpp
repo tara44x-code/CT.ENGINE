@@ -567,8 +567,8 @@ static int RunScreenshots(const std::wstring& dir, const std::wstring& ct) {
     std::string err;
     if (!ct.empty()) g_app.LoadCt(ToUtf8(ct), err);
     for (int i = 0; i < 20 && !g_app.proc.Attached(); i++) { g_app.Tick(); Sleep(100); }
-    auto sized = [](int w, int h) {
-        SetWindowPos(g_hwnd, nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    auto sized = [](int w, int h) {  // top-left corner, so the whole window is on screen (OpenGL reads only visible pixels)
+        SetWindowPos(g_hwnd, nullptr, 0, 0, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
         MSG m;
         while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
     };
