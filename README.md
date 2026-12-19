@@ -10,6 +10,17 @@
 برنامج تفعيلات لألعاب الحاسبة **الأوفلاين**، يشتغل على ويندوز وداخل **Winlator** و**GameHub** على الأندرويد.
 تستدعي ملف **CT** (جدول Cheat Engine)، وتشغّل التفعيلات وتطفيها من نافذة صغيرة بحجم موبايل، أو من **دائرة عائمة** فوق اللعبة.
 
+## الشاشات
+
+صور حقيقية من ويندوز، تتحدث تلقائياً ويه كل تحديث:
+
+<p align="center">
+<img src="https://raw.githubusercontent.com/tara44x-code/CT.ENGINE/screenshots/1-cheats.png" width="240" alt="التفعيلات">
+<img src="https://raw.githubusercontent.com/tara44x-code/CT.ENGINE/screenshots/4-scanner.png" width="240" alt="بحث الذاكرة">
+<img src="https://raw.githubusercontent.com/tara44x-code/CT.ENGINE/screenshots/5-settings.png" width="240" alt="الإعدادات">
+<img src="https://raw.githubusercontent.com/tara44x-code/CT.ENGINE/screenshots/7-bubble.png" width="60" alt="الدائرة العائمة">
+</p>
+
 ## التحميل
 
 من صفحة [Releases](https://github.com/tara44x-code/CT.ENGINE/releases/latest) نزّل `CT.ENGINE-win64.zip` وفكّه. ما يحتاج تنصيب.

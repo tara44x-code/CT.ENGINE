@@ -65,6 +65,15 @@ std::string Fit(const std::string& logical, ImFont* f, float size, float maxW) {
     return "\xE2\x80\xA6";
 }
 
+// the game we expect (from the CT table or last time) goes to the top of the list
+void SortProcesses(std::vector<ProcessInfo>& v) {
+    std::string hint = LowerAsciiStr(A->table.processHint), last = LowerAsciiStr(A->settings.lastProcess);
+    std::stable_partition(v.begin(), v.end(), [&](const ProcessInfo& p) {
+        std::string l = LowerAsciiStr(p.exe);
+        return (!hint.empty() && l == hint) || (!last.empty() && l == last);
+    });
+}
+
 bool Hit(const char* id, ImVec2 p, ImVec2 sz) {
     ImGui::SetCursorScreenPos(p);
     return ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, sz.x), std::max(1.0f, sz.y)));
@@ -248,6 +257,7 @@ void DrawStatusCard(float W, float y) {
     if (Button("##pick", ImVec2(ln.End(0, bw), y + Sc(15)), ImVec2(bw, Sc(36)), on ? A->Tr("تغيير", "Change") : A->Tr("اختيار", "Choose"), on ? 1 : 0)) {
         A->showProcessPicker = true;
         A->procList = ListProcesses();
+        SortProcesses(A->procList);
         A->procFilter[0] = 0;
     }
 }
@@ -680,7 +690,10 @@ void DrawProcessPicker(float W, float H) {
         float pw = TextSize(A->fontRegular, Sc(13), ph).x;
         Text(fg, A->fontRegular, 13, ImVec2(rtl ? in.l + in.Width() - Sc(46) - pw - Sc(10) : in.l + Sc(10), p.y + Sc(78)), kMuted, ph, 160);
     }
-    if (IconButton("##prefresh", ImVec2(in.r - Sc(38), p.y + Sc(68)), Sc(38), IconSearch)) A->procList = ListProcesses();
+    if (IconButton("##prefresh", ImVec2(in.r - Sc(38), p.y + Sc(68)), Sc(38), IconSearch)) {
+        A->procList = ListProcesses();
+        SortProcesses(A->procList);
+    }
     ImGui::SetCursorScreenPos(ImVec2(in.l, p.y + Sc(118)));
     ImGui::BeginChild("##plist", ImVec2(in.Width() + Sc(6), sz.y - Sc(130)), 0, ImGuiWindowFlags_NoBackground);
     ImDrawList* dl = ImGui::GetWindowDrawList();
