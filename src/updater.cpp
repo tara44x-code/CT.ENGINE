@@ -1,4 +1,5 @@
 // CT.ENGINE - update check via the GitHub releases API
+// Reads the newest release, pre-releases included (/releases/latest skips those and answers 404).
 #include "updater.h"
 
 #include "winutil.h"
@@ -67,7 +68,7 @@ void Updater::Run() {
         WinHttpSetTimeouts(s, 5000, 5000, 8000, 8000);
         HINTERNET c = WinHttpConnect(s, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
         if (c) {
-            HINTERNET r = WinHttpOpenRequest(c, L"GET", L"/repos/" CT_REPO_OWNER L"/" CT_REPO_NAME L"/releases/latest", nullptr,
+            HINTERNET r = WinHttpOpenRequest(c, L"GET", L"/repos/" CT_REPO_OWNER L"/" CT_REPO_NAME L"/releases?per_page=1", nullptr,
                                              WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
             if (r) {
                 if (WinHttpSendRequest(r, L"Accept: application/vnd.github+json\r\n", (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
