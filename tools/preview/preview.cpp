@@ -1,6 +1,7 @@
 // Developer tool: renders CT.ENGINE's real UI code (src/ui.cpp, src/app.cpp) on Linux with a tiny software
 // rasterizer, using a fake game process, and writes PPM images. Lets the layout be checked without Windows.
 // Build: see tools/preview/build.sh
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
