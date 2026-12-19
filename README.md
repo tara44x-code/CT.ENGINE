@@ -23,14 +23,14 @@
 
 ## التحميل
 
-من صفحة [Releases](https://github.com/tara44x-code/CT.ENGINE/releases/latest) نزّل `CT.ENGINE-win64.zip` وفكّه. ما يحتاج تنصيب.
+**[⬇ تحميل CT.ENGINE.exe](https://github.com/tara44x-code/CT.ENGINE/releases/latest/download/CT.ENGINE.exe)**: ملف واحد، ما يحتاج تنصيب ولا فك ضغط. هذا الرابط ينزّل دائماً آخر إصدار.
 
-داخل الملف:
+وإذا تريد تجرب البرنامج قبل الألعاب الحقيقية، بصفحة [Releases](https://github.com/tara44x-code/CT.ENGINE/releases/latest) اكو ملف `CT.ENGINE-with-TestGame.zip`. بداخله:
 
 | الملف | شنو هو |
 |---|---|
 | `CT.ENGINE.exe` | البرنامج |
-| `TestGame.exe` | لعبة تجريبية صغيرة حتى تجرب البرنامج قبل الألعاب الحقيقية |
+| `TestGame.exe` | لعبة تجريبية صغيرة |
 | `TestGame.CT` | جدول التفعيلات الخاص باللعبة التجريبية |
 
 ## طريقة الاستخدام

@@ -102,12 +102,18 @@ jobs:
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item build\bin\CT.ENGINE.exe, build\bin\TestGame.exe, build\bin\TestGame.CT dist\
           Copy-Item docs\README-ar.txt dist\README.txt
-          Compress-Archive -Path dist\* -DestinationPath CT.ENGINE-win64.zip
+          Compress-Archive -Path dist\* -DestinationPath CT.ENGINE-with-TestGame.zip
+          Copy-Item build\bin\CT.ENGINE.exe CT.ENGINE.exe
 
       - uses: actions/upload-artifact@v4
         with:
-          name: CT.ENGINE-win64
-          path: CT.ENGINE-win64.zip
+          name: CT.ENGINE-exe
+          path: CT.ENGINE.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CT.ENGINE-with-TestGame
+          path: CT.ENGINE-with-TestGame.zip
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -125,5 +131,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: CT.ENGINE-win64.zip
+          files: |
+            CT.ENGINE.exe
+            CT.ENGINE-with-TestGame.zip
           body_path: docs/RELEASE_NOTES.md

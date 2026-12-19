@@ -1,8 +1,8 @@
-## CT.ENGINE 1.1.0
+## CT.ENGINE 1.2.0
 
 **المطور: مهند سات لنك** · [رابط المشروع](https://github.com/tara44x-code/CT.ENGINE)
 
-نزّل `CT.ENGINE-win64.zip`، فكّه، وشغّل `CT.ENGINE.exe`. ما يحتاج تنصيب.
+نزّل `CT.ENGINE.exe` وشغّله مباشرة، ما يحتاج تنصيب ولا فك ضغط. وللتجربة اكو `CT.ENGINE-with-TestGame.zip` بيه لعبة تجريبية وجدولها.
 
 ### الجديد
 - **Winlator و GameHub:** يرسم بـ OpenGL تلقائياً، وإذا فشل يجرب DirectX 11. بالإعدادات تكدر تختار طريقة الرسم بنفسك.
