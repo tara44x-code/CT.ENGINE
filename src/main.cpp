@@ -4,12 +4,15 @@
 
 #include <commdlg.h>
 #include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
 #include <wincodec.h>
 
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -21,6 +24,7 @@
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 int RunSelfTest(App& app, const std::wstring& ctPath, const std::string& exeName, const std::wstring& logPath);
+int RunLaunchTest(App& app, const std::wstring& exePath, const std::wstring& logPath);
 
 #define IDI_APP 1
 #define IDR_FONT_REGULAR 101
@@ -31,7 +35,7 @@ int RunSelfTest(App& app, const std::wstring& ctPath, const std::string& exeName
 #define HK_ENTRY_BASE 100
 #define HK_ENTRY_MAX 600
 
-enum class Mode { Panel, Bubble, Hidden };
+enum class Mode { Panel, Bubble, Mini, Hidden };
 
 static App g_app;
 static HWND g_hwnd = nullptr;
@@ -136,6 +140,182 @@ static bool FileDialog(bool save, const std::string& suggested, std::string& pat
 
 bool PlatformOpenCtDialog(std::string& path) { return FileDialog(false, "", path); }
 bool PlatformSaveCtDialog(const std::string& suggestedName, std::string& path) { return FileDialog(true, suggestedName, path); }
+
+bool PlatformPickExe(std::string& path) {
+    wchar_t file[MAX_PATH * 4] = {0};
+    OPENFILENAMEW ofn = {};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hwnd;
+    ofn.lpstrFilter = L"Game (*.exe)\0*.exe\0All files (*.*)\0*.*\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = MAX_PATH * 4;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+    SetWindowPos(g_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    BOOL ok = GetOpenFileNameW(&ofn);
+    if (g_app.settings.panelTopmost) SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    if (!ok) return false;
+    path = ToUtf8(file);
+    return true;
+}
+
+bool PlatformPickFolder(std::string& path) {
+    SetWindowPos(g_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    bool ok = false, shown = false;
+    IFileOpenDialog* dlg = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) {
+        DWORD opts = 0;
+        dlg->GetOptions(&opts);
+        dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        dlg->SetTitle(g_app.settings.arabic ? L"اختار مجلد اللعبة" : L"Choose the game folder");
+        HRESULT hr = dlg->Show(g_hwnd);
+        shown = hr == S_OK || hr == HRESULT_FROM_WIN32(ERROR_CANCELLED);
+        IShellItem* item = nullptr;
+        if (hr == S_OK && SUCCEEDED(dlg->GetResult(&item))) {
+            PWSTR p = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p)) && p) {
+                path = ToUtf8(p);
+                ok = true;
+                CoTaskMemFree(p);
+            }
+            item->Release();
+        }
+        dlg->Release();
+    }
+    if (!shown) {  // older systems: the classic folder browser
+        Log("modern folder dialog not available, using the classic one");
+        BROWSEINFOW bi = {};
+        bi.hwndOwner = g_hwnd;
+        bi.lpszTitle = g_app.settings.arabic ? L"اختار مجلد اللعبة" : L"Choose the game folder";
+        bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+        PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+        if (pidl) {
+            wchar_t buf[MAX_PATH * 2] = {0};
+            if (SHGetPathFromIDListW(pidl, buf)) { path = ToUtf8(buf); ok = true; }
+            CoTaskMemFree(pidl);
+        }
+    }
+    if (g_app.settings.panelTopmost && g_mode == Mode::Panel) SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    return ok;
+}
+
+bool PlatformFileExists(const std::string& path) {
+    DWORD a = GetFileAttributesW(ToWide(path).c_str());
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+long long PlatformFileSize(const std::string& path) {
+    WIN32_FILE_ATTRIBUTE_DATA d;
+    if (!GetFileAttributesExW(ToWide(path).c_str(), GetFileExInfoStandard, &d)) return 0;
+    return ((long long)d.nFileSizeHigh << 32) | d.nFileSizeLow;
+}
+
+static void ListFilesRec(const std::wstring& dir, const std::wstring& ext, int depth, std::vector<std::string>& out) {
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    std::vector<std::wstring> subdirs;
+    do {
+        std::wstring n = fd.cFileName;
+        if (n == L"." || n == L"..") continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (depth > 0) subdirs.push_back(dir + L"\\" + n);
+        } else if (n.size() > ext.size() && _wcsicmp(n.c_str() + n.size() - ext.size(), ext.c_str()) == 0) {
+            out.push_back(ToUtf8(dir + L"\\" + n));
+        }
+    } while (out.size() < 400 && FindNextFileW(h, &fd));
+    FindClose(h);
+    for (auto& d : subdirs)
+        if (out.size() < 400) ListFilesRec(d, ext, depth - 1, out);
+}
+
+std::vector<std::string> PlatformListFiles(const std::string& dir, const char* ext, int depth) {
+    std::vector<std::string> out;
+    if (dir.empty()) return out;
+    std::wstring d = ToWide(dir);
+    while (!d.empty() && (d.back() == L'\\' || d.back() == L'/')) d.pop_back();
+    ListFilesRec(d, ToWide(ext), depth, out);
+    return out;
+}
+
+bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string& err) {
+    std::wstring w = ToWide(exe);
+    std::wstring dir = w.substr(0, w.find_last_of(L"\\/"));
+    std::wstring cmd = L"\"" + w + L"\"";
+    STARTUPINFOW si = {sizeof(si)};
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(w.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.empty() ? nullptr : dir.c_str(), &si, &pi)) {
+        DWORD e = GetLastError();
+        char b[96];
+        snprintf(b, sizeof(b), g_app.settings.arabic ? "تعذر تشغيل اللعبة (خطأ %lu)" : "Cannot start the game (error %lu)", e);
+        err = b;
+        Log("CreateProcess %s failed: %lu", exe.c_str(), e);
+        return false;
+    }
+    pid = pi.dwProcessId;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    Log("started %s pid %lu", exe.c_str(), pid);
+    return true;
+}
+
+std::string PlatformProcessPath(unsigned long pid) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return std::string();
+    wchar_t buf[MAX_PATH * 2];
+    DWORD n = MAX_PATH * 2;
+    std::string out;
+    if (QueryFullProcessImageNameW(h, 0, buf, &n)) out = ToUtf8(std::wstring(buf, n));
+    CloseHandle(h);
+    return out;
+}
+
+void PlatformSleep(int ms) { Sleep((DWORD)ms); }
+
+// the exe's own icon as a texture (cached; 0 when it has none)
+unsigned long long PlatformExeIcon(const std::string& exe) {
+    static std::map<std::string, unsigned long long> cache;
+    auto it = cache.find(exe);
+    if (it != cache.end()) return it->second;
+    unsigned long long tex = 0;
+    HICON icon = nullptr;
+    if (ExtractIconExW(ToWide(exe).c_str(), 0, &icon, nullptr, 1) > 0 && icon) {
+        ICONINFO ii = {};
+        if (GetIconInfo(icon, &ii)) {
+            BITMAP bm = {};
+            HBITMAP src = ii.hbmColor ? ii.hbmColor : ii.hbmMask;
+            GetObjectW(src, sizeof(bm), &bm);
+            int w = bm.bmWidth, h = ii.hbmColor ? bm.bmHeight : bm.bmHeight / 2;
+            if (w > 0 && h > 0 && w <= 256 && h <= 256) {
+                BITMAPINFO bi = {};
+                bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+                bi.bmiHeader.biWidth = w;
+                bi.bmiHeader.biHeight = -h;  // top-down
+                bi.bmiHeader.biPlanes = 1;
+                bi.bmiHeader.biBitCount = 32;
+                bi.bmiHeader.biCompression = BI_RGB;
+                std::vector<BYTE> px((size_t)w * h * 4), mask((size_t)w * h * 4);
+                HDC dc = GetDC(nullptr);
+                bool got = ii.hbmColor && GetDIBits(dc, ii.hbmColor, 0, (UINT)h, px.data(), &bi, DIB_RGB_COLORS) == h;
+                bool hasAlpha = false;
+                for (size_t i = 3; got && i < px.size(); i += 4) hasAlpha |= px[i] != 0;
+                if (got && !hasAlpha && ii.hbmMask && GetDIBits(dc, ii.hbmMask, 0, (UINT)h, mask.data(), &bi, DIB_RGB_COLORS) == h)
+                    for (size_t i = 0; i < px.size(); i += 4) px[i + 3] = mask[i] ? 0 : 255;  // 1-bit mask: white = transparent
+                else if (got && !hasAlpha)
+                    for (size_t i = 0; i < px.size(); i += 4) px[i + 3] = 255;
+                ReleaseDC(nullptr, dc);
+                if (got) {
+                    for (size_t i = 0; i < px.size(); i += 4) std::swap(px[i], px[i + 2]);  // BGRA -> RGBA
+                    tex = RenderCreateTexture(px.data(), w, h);
+                }
+            }
+            if (ii.hbmColor) DeleteObject(ii.hbmColor);
+            if (ii.hbmMask) DeleteObject(ii.hbmMask);
+        }
+        DestroyIcon(icon);
+    }
+    cache[exe] = tex;
+    return tex;
+}
 
 void PlatformOpenUrl(const std::string& url) { ShellExecuteW(nullptr, L"open", ToWide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
 
@@ -269,6 +449,8 @@ static RECT WorkArea() {
 static int PanelW() { return (int)(kPanelW * g_app.scale); }
 static int PanelH() { return (int)(kPanelH * g_app.scale); }
 static int BubbleSize() { return (int)(g_app.settings.bubbleSize * g_dpi); }
+static int MiniW() { return (int)(kMiniW * g_app.scale); }
+static int MiniH() { return (int)(UiMiniHeight(g_app) * g_app.scale); }
 
 static void ComputeScale() {
     RECT wa = WorkArea();
@@ -281,6 +463,19 @@ static void SaveCurrentPos() {
     if (!g_hwnd || !GetWindowRect(g_hwnd, &r)) return;
     if (g_mode == Mode::Panel) { g_app.settings.panelX = r.left; g_app.settings.panelY = r.top; }
     if (g_mode == Mode::Bubble) { g_app.settings.bubbleX = r.left; g_app.settings.bubbleY = r.top; }
+}
+
+// the mini panel opens next to the bubble, on the side with room
+static void PlaceMini(int& x, int& y, int w, int h) {
+    RECT wa = WorkArea();
+    int bs = BubbleSize();
+    int bx = g_app.settings.bubbleX, by = g_app.settings.bubbleY;
+    if (bx == -1 && by == -1) { bx = wa.right - bs - 16; by = wa.top + (wa.bottom - wa.top) / 3; }
+    bool rightSide = bx + bs / 2 > (wa.left + wa.right) / 2;
+    x = rightSide ? bx - w - 8 : bx + bs + 8;
+    y = by;
+    if (y + h > wa.bottom) y = wa.bottom - h;
+    if (x < wa.left || x + w > wa.right) x = rightSide ? wa.right - w : wa.left;
 }
 
 static void Clamp(int& x, int& y, int w, int h) {
@@ -310,7 +505,7 @@ static void SetMode(Mode m) {
         SetWindowPos(g_hwnd, top ? HWND_TOPMOST : HWND_NOTOPMOST, x, y, w, h, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
         SetForegroundWindow(g_hwnd);
         Log("panel %dx%d at %d,%d (scale %.2f)", w, h, x, y, g_app.scale);
-    } else {
+    } else if (m == Mode::Bubble) {
         int s = BubbleSize();
         int x = g_app.settings.bubbleX, y = g_app.settings.bubbleY;
         if (x == -1 && y == -1) { x = wa.right - s - 16; y = wa.top + (wa.bottom - wa.top) / 3; }
@@ -321,11 +516,20 @@ static void SetMode(Mode m) {
         SetWindowRgn(g_hwnd, CreateEllipticRgn(0, 0, s + 1, s + 1), FALSE);
         SetWindowPos(g_hwnd, HWND_TOPMOST, x, y, s, s, SWP_FRAMECHANGED | SWP_NOACTIVATE | (g_bubbleHidden ? 0 : SWP_SHOWWINDOW));
         Log("bubble %d at %d,%d", s, x, y);
+    } else if (m == Mode::Mini) {
+        int w = MiniW(), h = MiniH(), x, y;
+        PlaceMini(x, y, w, h);
+        Clamp(x, y, w, h);
+        SetWindowLongPtrW(g_hwnd, GWL_EXSTYLE, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE);
+        SetWindowRgn(g_hwnd, CreateRoundRectRgn(0, 0, w + 1, h + 1, (int)(36 * g_app.scale), (int)(36 * g_app.scale)), FALSE);
+        SetWindowPos(g_hwnd, HWND_TOPMOST, x, y, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        Log("mini panel %dx%d at %d,%d", w, h, x, y);
     }
     g_app.settingsDirty = true;
 }
 
-static void TogglePanel() { SetMode(g_mode == Mode::Panel ? Mode::Bubble : Mode::Panel); }
+// the open/close key: bubble -> mini panel -> bubble; from the full panel back to the bubble
+static void TogglePanel() { SetMode(g_mode == Mode::Bubble || g_mode == Mode::Hidden ? Mode::Mini : Mode::Bubble); }
 
 // ---- shortcuts ---------------------------------------------------------------------------------
 // Each key is registered with Windows so it works while the game has focus. A key Windows refuses
@@ -480,9 +684,18 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 return HTCLIENT;
             }
+            if (g_mode == Mode::Mini) {  // drag the mini panel by its header, away from its buttons
+                POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
+                ScreenToClient(hwnd, &p);
+                float s = g_app.scale;
+                int w = MiniW(), btn = (int)(92 * s);
+                bool onButtons = g_app.Rtl() ? p.x < btn : p.x > w - btn;
+                if (p.y >= 0 && p.y < (int)(46 * s) && !onButtons) return HTCAPTION;
+                return HTCLIENT;
+            }
             break;
         case WM_MOUSEACTIVATE:
-            if (g_mode == Mode::Bubble) return MA_NOACTIVATE;  // never steal focus from the game
+            if (g_mode == Mode::Bubble || g_mode == Mode::Mini) return MA_NOACTIVATE;  // never steal focus from the game
             break;
         case WM_LBUTTONDOWN:
             if (g_mode == Mode::Bubble) {
@@ -511,7 +724,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_drag = false;
                 ReleaseCapture();
                 if (g_dragMoved) { SaveCurrentPos(); g_app.settingsDirty = true; }
-                else SetMode(Mode::Panel);
+                else SetMode(Mode::Mini);  // a tap opens the small panel over the game
                 return 0;
             }
             break;
@@ -545,7 +758,7 @@ static HWND CreateMainWindow() {
 }
 
 // ---- rendering -----------------------------------------------------------------------------------
-static void RenderFrame(bool bubble) {
+static void RenderFrame(Mode kind) {
     if (g_resizeW && g_resizeH) {
         RenderResize(g_resizeW, g_resizeH);
         g_resizeW = g_resizeH = 0;
@@ -553,7 +766,8 @@ static void RenderFrame(bool bubble) {
     RenderNewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
-    if (bubble) UiDrawBubble(g_app);
+    if (kind == Mode::Bubble) UiDrawBubble(g_app);
+    else if (kind == Mode::Mini) UiDrawMini(g_app);
     else UiDrawPanel(g_app);
     ImGui::Render();
     RECT r;
@@ -573,12 +787,12 @@ static int RunScreenshots(const std::wstring& dir, const std::wstring& ct) {
         while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
     };
     int fails = 0;
-    auto shot = [&](const wchar_t* name, bool bubble) {
+    auto shot = [&](const wchar_t* name, Mode kind) {
         std::vector<uint8_t> px;
         int w = 0, h = 0;
         for (int f = 0; f < 4; f++) {
             g_app.Tick();
-            RenderFrame(bubble);
+            RenderFrame(kind);
             if (f == 3 && !RenderReadPixels(px, w, h)) px.clear();
             RenderPresent(false);
         }
@@ -593,17 +807,17 @@ static int RunScreenshots(const std::wstring& dir, const std::wstring& ct) {
     for (size_t i = 0; i < g_app.table.entries.size(); i++)  // a plain letter key, as used in Winlator
         if (g_app.table.entries[i].description == "Ammo") g_app.table.entries[i].hotkeyVk = 'G', g_app.table.entries[i].hotkeyMods = 0;
     g_app.toast.clear();
-    shot(L"1-cheats", false);
+    shot(L"1-cheats", Mode::Panel);
     g_app.showProcessPicker = true;
     g_app.procList = ListProcesses();
-    shot(L"2-choose-game", false);
+    shot(L"2-choose-game", Mode::Panel);
     g_app.showProcessPicker = false;
     for (size_t i = 0; i < g_app.table.entries.size(); i++)
         if (g_app.table.entries[i].IsValue()) { g_app.editIndex = (int)i; snprintf(g_app.editBuf, sizeof(g_app.editBuf), "999999"); break; }
-    shot(L"3-edit-value", false);
+    shot(L"3-edit-value", Mode::Panel);
     g_app.editIndex = -1;
     g_app.captureTarget = 2;
-    shot(L"3b-pick-key", false);
+    shot(L"3b-pick-key", Mode::Panel);
     g_app.captureTarget = -2;
     g_app.screen = Screen::Scanner;
     snprintf(g_app.scanValue, sizeof(g_app.scanValue), "500");
@@ -611,17 +825,30 @@ static int RunScreenshots(const std::wstring& dir, const std::wstring& ct) {
         g_app.scanner.FirstScan(&g_app.proc, ScanType::Int32, "500");
         g_app.scanner.Wait();
     }
-    shot(L"4-scanner", false);
+    shot(L"4-scanner", Mode::Panel);
     g_app.screen = Screen::Settings;
-    shot(L"5-settings", false);
+    shot(L"5-settings", Mode::Panel);
     g_app.settings.arabic = false;
     g_app.settings.theme = 1;
     g_app.screen = Screen::Cheats;
-    shot(L"6-cheats-english-pink", false);
+    shot(L"6-cheats-english-pink", Mode::Panel);
     g_app.settings.arabic = true;
     g_app.settings.theme = 0;
+    // games: library and the exe list of a folder (the CT's folder holds TestGame.exe)
+    std::string dir = DirName(ToUtf8(ct));
+    g_app.settings.library = {{dir + "\\TestGame.exe", ToUtf8(ct)}, {dir + "\\unit_tests.exe", ""}};
+    g_app.screen = Screen::Games;
+    shot(L"8-games", Mode::Panel);
+    g_app.folderPicked = dir;
+    g_app.folderExes = GameExeCandidates(PlatformListFiles(dir, ".exe", 2));
+    g_app.showFolderPick = true;
+    shot(L"8b-folder-exes", Mode::Panel);
+    g_app.showFolderPick = false;
+    g_app.screen = Screen::Cheats;
+    sized(MiniW(), MiniH());
+    shot(L"9-mini-panel", Mode::Mini);
     sized(BubbleSize(), BubbleSize());
-    shot(L"7-bubble", true);
+    shot(L"7-bubble", Mode::Bubble);
     ShowWindow(g_hwnd, SW_HIDE);
     return fails ? 3 : 0;
 }
@@ -639,7 +866,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     g_shotMode = arg(1) == L"--shot";
 
     if (g_shotMode) CreateDirectoryW(arg(2).c_str(), nullptr);
-    if (!selftest) g_logFile = _wfopen((g_shotMode ? arg(2) + L"\\CT.ENGINE.log" : LogPath()).c_str(), L"w");
+    if (!selftest && arg(1) != L"--selftest-launch") g_logFile = _wfopen((g_shotMode ? arg(2) + L"\\CT.ENGINE.log" : LogPath()).c_str(), L"w");
     SetUnhandledExceptionFilter(CrashFilter);
     Log("CT.ENGINE %s starting", CT_VERSION);
     {
@@ -650,7 +877,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     }
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    if (!selftest && !g_shotMode) {
+    if (!selftest && !g_shotMode && arg(1) != L"--selftest-launch") {
         HANDLE mtx = CreateMutexW(nullptr, TRUE, L"CT.ENGINE.single.instance");
         if (mtx && GetLastError() == ERROR_ALREADY_EXISTS) {
             HWND other = FindWindowW(L"CT.ENGINE.window", nullptr);
@@ -664,6 +891,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     }
     g_app.settings.Load();
     if (selftest) return RunSelfTest(g_app, arg(2), ToUtf8(arg(3)), arg(4).empty() ? L"selftest.log" : arg(4));
+    if (arg(1) == L"--selftest-launch") return RunLaunchTest(g_app, arg(2), arg(3).empty() ? L"launchtest.log" : arg(3));
 
     ImGui_ImplWin32_EnableDpiAwareness();
     WNDCLASSEXW wc = {sizeof(wc)};
@@ -774,6 +1002,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
         }
         if (g_app.wantExit) { DestroyWindow(g_hwnd); g_app.wantExit = false; continue; }
         if (g_app.wantBubble) { g_app.wantBubble = false; SetMode(Mode::Bubble); }
+        if (g_app.wantPanel) { g_app.wantPanel = false; SetMode(Mode::Panel); }
+        if (g_mode == Mode::Mini) {  // grow or shrink with the number of cheats
+            static int lastH = 0;
+            int h = MiniH();
+            RECT r;
+            GetWindowRect(g_hwnd, &r);
+            if (h != r.bottom - r.top && h != lastH) {
+                SetWindowRgn(g_hwnd, CreateRoundRectRgn(0, 0, MiniW() + 1, h + 1, (int)(36 * g_app.scale), (int)(36 * g_app.scale)), FALSE);
+                SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, MiniW(), h, SWP_NOMOVE | SWP_NOACTIVATE);
+            }
+            lastH = h;
+        }
         if (g_app.hotkeysDirty) { RebuildBindings(); g_app.hotkeysDirty = false; }
         SyncTray();
         if (lastTopmost != g_app.settings.panelTopmost && g_mode == Mode::Panel)
@@ -791,12 +1031,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
             g_app.settingsDirty = false;
             lastSave = now;
         }
-        if (g_mode == Mode::Bubble && now - lastTop > 1.0 && !g_drag) {  // games like to cover topmost windows
+        if ((g_mode == Mode::Bubble || g_mode == Mode::Mini) && now - lastTop > 1.0 && !g_drag) {  // games like to cover topmost windows
             if (!g_bubbleHidden) SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             lastTop = now;
         }
         if (g_mode == Mode::Hidden || (g_mode == Mode::Bubble && g_bubbleHidden)) { Sleep(30); continue; }
-        RenderFrame(g_mode == Mode::Bubble);
+        RenderFrame(g_mode);
         RenderPresent(true);
         if (g_mode == Mode::Bubble) Sleep(15);  // the bubble barely changes; keep the game's frame rate
     }

@@ -45,6 +45,14 @@ void Settings::Load() {
     bubbleY = GetInt(L"bubble_y", -1);
     lastProcess = GetStr(L"settings", L"last_process");
     lastCt = GetStr(L"settings", L"last_ct");
+    library.clear();
+    int n = (int)GetPrivateProfileIntW(L"library", L"count", 0, IniPath().c_str());
+    for (int i = 0; i < n && i < 50; i++) {
+        LibraryGame g;
+        g.path = GetStr(L"library", (L"game" + std::to_wstring(i)).c_str());
+        g.ct = GetStr(L"library", (L"ct" + std::to_wstring(i)).c_str());
+        if (!g.path.empty()) library.push_back(g);
+    }
 }
 
 void Settings::Save() const {
@@ -66,6 +74,12 @@ void Settings::Save() const {
     PutInt(L"bubble_y", bubbleY);
     PutStr(L"settings", L"last_process", lastProcess);
     PutStr(L"settings", L"last_ct", lastCt);
+    WritePrivateProfileStringW(L"library", nullptr, nullptr, IniPath().c_str());  // rewrite the whole list
+    PutStr(L"library", L"count", std::to_string(library.size()));
+    for (size_t i = 0; i < library.size(); i++) {
+        PutStr(L"library", (L"game" + std::to_wstring(i)).c_str(), library[i].path);
+        PutStr(L"library", (L"ct" + std::to_wstring(i)).c_str(), library[i].ct);
+    }
 }
 
 std::string Settings::ProfileFor(const std::string& exe) const {

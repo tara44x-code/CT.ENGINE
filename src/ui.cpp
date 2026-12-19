@@ -163,6 +163,25 @@ void IconPlus(ImDrawList* dl, ImVec2 o, float s, ImU32 c) {
     dl->AddLine(G(o, s, 12, 5), G(o, s, 12, 19), c, Sc(2.2f));
 }
 
+void IconPad(ImDrawList* dl, ImVec2 o, float s, ImU32 c) {
+    dl->AddRect(G(o, s, 2, 7), G(o, s, 22, 18), c, 5 * s / 24, 0, Sc(2));
+    dl->AddLine(G(o, s, 7, 10), G(o, s, 7, 15), c, Sc(2));
+    dl->AddLine(G(o, s, 4.5f, 12.5f), G(o, s, 9.5f, 12.5f), c, Sc(2));
+    dl->AddCircleFilled(G(o, s, 16, 11), 1.4f * s / 24 + 0.6f, c);
+    dl->AddCircleFilled(G(o, s, 18.5f, 14), 1.4f * s / 24 + 0.6f, c);
+}
+void IconFolder(ImDrawList* dl, ImVec2 o, float s, ImU32 c) {
+    ImVec2 pts[6] = {G(o, s, 3, 6), G(o, s, 9, 6), G(o, s, 11, 8), G(o, s, 21, 8), G(o, s, 21, 19), G(o, s, 3, 19)};
+    dl->AddPolyline(pts, 6, c, ImDrawFlags_Closed, Sc(1.8f));
+}
+void IconExpand(ImDrawList* dl, ImVec2 o, float s, ImU32 c) {
+    dl->AddRect(G(o, s, 4, 4), G(o, s, 20, 20), c, 3 * s / 24, 0, Sc(2));
+    dl->AddLine(G(o, s, 4, 9), G(o, s, 20, 9), c, Sc(2));
+}
+void IconPlay(ImDrawList* dl, ImVec2 o, float s, ImU32 c) {
+    dl->AddTriangleFilled(G(o, s, 7, 4), G(o, s, 7, 20), G(o, s, 20, 12), c);
+}
+
 bool IconButton(const char* id, ImVec2 p, float size, void (*icon)(ImDrawList*, ImVec2, float, ImU32)) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     bool c = Hit(id, p, ImVec2(size, size));
@@ -205,10 +224,11 @@ void DrawNav(float W, float H) {
     dl->AddRectFilled(ImVec2(0, y), ImVec2(W, H), Hex(kNav), Sc(22), ImDrawFlags_RoundCornersBottom);
     dl->AddLine(ImVec2(0, y), ImVec2(W, y), Hex(0x1E2236), Sc(1));
     struct Item { Screen s; const char* ar; const char* en; int icon; };
-    Item items[3] = {{Screen::Cheats, "التفعيلات", "Cheats", 0}, {Screen::Scanner, "بحث الذاكرة", "Scanner", 1}, {Screen::Settings, "الإعدادات", "Settings", 2}};
+    Item items[4] = {{Screen::Cheats, "التفعيلات", "Cheats", 0}, {Screen::Games, "ألعابي", "Games", 3},
+                     {Screen::Scanner, "بحث الذاكرة", "Scanner", 1}, {Screen::Settings, "الإعدادات", "Settings", 2}};
     Lane ln{0, W, A->Rtl()};
-    float cw = W / 3;
-    for (int i = 0; i < 3; i++) {
+    float cw = W / 4;
+    for (int i = 0; i < 4; i++) {
         float x = ln.Start(i * cw, cw);
         bool sel = A->screen == items[i].s;
         ImU32 c = sel ? Hex(Accent()) : Hex(kMuted);
@@ -222,6 +242,7 @@ void DrawNav(float W, float H) {
         ImVec2 io(x + (cw - is) / 2, y + Sc(12));
         if (items[i].icon == 0) IconBolt(dl, io, is, c, false);
         else if (items[i].icon == 1) IconSearch(dl, io, is, c);
+        else if (items[i].icon == 3) IconPad(dl, io, is, c);
         else IconGear(dl, io, is, c);
         const char* t = A->Tr(items[i].ar, items[i].en);
         ImFont* f = sel ? A->fontBold : A->fontRegular;
@@ -553,6 +574,140 @@ void DrawScannerScreen(float W, float H) {
     ImGui::EndChild();
 }
 
+// ---- games ------------------------------------------------------------------------
+std::string GameTitle(const std::string& exe) {
+    std::string n = BaseName(exe);
+    if (n.size() > 4 && LowerAsciiStr(n.substr(n.size() - 4)) == ".exe") n = n.substr(0, n.size() - 4);
+    return n;
+}
+
+void GameIcon(ImDrawList* dl, ImVec2 p, float sz, const std::string& exe) {
+    unsigned long long tex = PlatformExeIcon(exe);
+    if (tex) {
+        dl->AddImageRounded((ImTextureID)tex, p, ImVec2(p.x + sz, p.y + sz), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, Sc(8));
+        return;
+    }
+    dl->AddRectFilled(p, ImVec2(p.x + sz, p.y + sz), Hex(kCard2), Sc(10));
+    dl->AddRect(p, ImVec2(p.x + sz, p.y + sz), Hex(Accent(), 120), Sc(10), 0, Sc(1));
+    float is = sz * 0.6f;
+    IconPad(dl, ImVec2(p.x + (sz - is) / 2, p.y + (sz - is) / 2), is, Hex(Accent()));
+}
+
+void DrawGamesScreen(float W, float H) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    bool rtl = A->Rtl();
+    float y = Sc(kHeaderH);
+    ImVec2 p(Sc(20), y), sz(W - Sc(40), Sc(124));
+    Card(dl, p, sz);
+    Lane in{p.x + Sc(16), p.x + sz.x - Sc(16), rtl};
+    TextStart(dl, in, 0, y + Sc(12), A->fontBold, 15, kText, A->Tr("شغّل لعبة", "Start a game"));
+    TextStart(dl, in, 0, y + Sc(36), A->fontRegular, 12, kMuted,
+              A->Vis(Fit(A->settings.arabic ? "اختار ملف اللعبة أو مجلدها، والبرنامج يشغّلها ويتصل بيها" : "Pick the game file or its folder; CT.ENGINE starts it and attaches",
+                         A->fontRegular, 12, in.Width())));
+    float half = (in.Width() - Sc(10)) / 2;
+    if (Button("##gexe", ImVec2(in.Start(0, half), y + Sc(66)), ImVec2(half, Sc(42)), A->Tr("ملف اللعبة (exe)", "Game file (exe)"))) A->PickGameExe();
+    if (Button("##gdir", ImVec2(in.Start(half + Sc(10), half), y + Sc(66)), ImVec2(half, Sc(42)), A->Tr("مجلد اللعبة", "Game folder"))) A->PickGameFolder();
+
+    float ly = y + Sc(140);
+    Lane head{Sc(20), W - Sc(20), rtl};
+    TextStart(dl, head, 0, ly, A->fontBold, 16, kText, A->Tr("مكتبة الألعاب", "Library"));
+    ImGui::SetCursorScreenPos(ImVec2(Sc(20), ly + Sc(30)));
+    ImGui::BeginChild("##lib", ImVec2(W - Sc(40), H - Sc(kNavH) - ly - Sc(38)), 0, ImGuiWindowFlags_NoBackground);
+    ImDrawList* cdl = ImGui::GetWindowDrawList();
+    float cw = ImGui::GetContentRegionAvail().x;
+    auto& lib = A->settings.library;
+    if (lib.empty()) {
+        const char* m = A->Tr("أي لعبة تشغّلها من هنا تنحفظ بالمكتبة", "Games you start here are kept in this list");
+        float tw = TextSize(A->fontRegular, Sc(12.5f), m).x;
+        ImVec2 o = ImGui::GetCursorScreenPos();
+        Text(cdl, A->fontRegular, 12.5f, ImVec2(o.x + (cw - tw) / 2, o.y + Sc(30)), kMuted, m);
+        ImGui::Dummy(ImVec2(cw, Sc(60)));
+    }
+    std::string running = A->proc.Attached() ? LowerAsciiStr(A->proc.Exe()) : std::string();
+    int removeAt = -1, playAt = -1;
+    for (size_t i = 0; i < lib.size(); i++) {
+        const LibraryGame& g = lib[i];
+        ImVec2 rp = ImGui::GetCursorScreenPos();
+        float rh = Sc(68);
+        bool isRunning = !running.empty() && LowerAsciiStr(BaseName(g.path)) == running;
+        Card(cdl, rp, ImVec2(cw, rh), isRunning ? kGreen : kBorder, isRunning ? 140 : 255);
+        Lane rl{rp.x + Sc(12), rp.x + cw - Sc(12), rtl};
+        float ic = Sc(44);
+        GameIcon(cdl, ImVec2(rl.Start(0, ic), rp.y + (rh - ic) / 2), ic, g.path);
+        ImGui::PushID((int)i);
+        float pb = Sc(76), xb = Sc(30);
+        if (Button("##play", ImVec2(rl.End(0, pb), rp.y + (rh - Sc(38)) / 2), ImVec2(pb, Sc(38)), isRunning ? A->Tr("شغالة", "Running") : A->Tr("تشغيل", "Play"), isRunning ? 1 : 0, !isRunning))
+            playAt = (int)i;
+        if (IconButton("##rm", ImVec2(rl.End(pb + Sc(8), xb), rp.y + (rh - xb) / 2), xb, IconX)) removeAt = (int)i;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", A->Tr("حذف من المكتبة (الملفات ما تنحذف)", "Remove from the list (files stay)"));
+        float tx = ic + Sc(12), maxw = rl.Width() - tx - pb - xb - Sc(20);
+        TextStart(cdl, rl, tx, rp.y + Sc(12), A->fontBold, 15, kText, A->Vis(Fit(GameTitle(g.path), A->fontBold, 15, maxw)));
+        std::string sub = g.ct.empty() ? std::string(A->settings.arabic ? "بدون ملف CT" : "No CT file") : "CT: " + BaseName(g.ct);
+        TextStart(cdl, rl, tx, rp.y + Sc(38), A->fontRegular, 12, g.ct.empty() ? kMuted : Accent(), A->Vis(Fit(sub, A->fontRegular, 12, maxw)));
+        ImGui::PopID();
+        ImGui::SetCursorScreenPos(rp);
+        ImGui::Dummy(ImVec2(cw, rh + Sc(8)));
+    }
+    ImGui::EndChild();
+    if (playAt >= 0) {
+        std::string err;
+        if (!A->LaunchGame(lib[(size_t)playAt].path, err)) A->Toast(err);
+    } else if (removeAt >= 0) {
+        A->LibraryRemove((size_t)removeAt);
+    }
+}
+
+void DrawFolderPick(float W, float H) {
+    ImDrawList* fg = ImGui::GetWindowDrawList();
+    bool rtl = A->Rtl();
+    fg->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(4, 5, 10, 215), Sc(22));
+    Hit("##fbg", ImVec2(0, 0), ImVec2(W, H));
+    ImVec2 p(Sc(14), Sc(60)), sz(W - Sc(28), H - Sc(80));
+    fg->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(kBg), Sc(18));
+    fg->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(Accent(), 120), Sc(18), 0, Sc(1));
+    Lane in{p.x + Sc(16), p.x + sz.x - Sc(16), rtl};
+    TextStart(fg, in, 0, p.y + Sc(16), A->fontBold, 17, kText, A->Tr("اختار ملف التشغيل", "Pick the game exe"));
+    if (IconButton("##fclose", ImVec2(in.End(0, Sc(36)), p.y + Sc(10)), Sc(36), IconX)) A->showFolderPick = false;
+    TextStart(fg, in, 0, p.y + Sc(46), A->fontRegular, 12, kMuted, A->Vis(Fit(A->folderPicked, A->fontRegular, 12, in.Width())));
+    TextStart(fg, in, 0, p.y + Sc(66), A->fontRegular, 12, kMuted, A->Tr("الأكبر حجماً بالعادة هو اللعبة", "The biggest one is usually the game"));
+    ImGui::SetCursorScreenPos(ImVec2(in.l, p.y + Sc(94)));
+    ImGui::BeginChild("##flist", ImVec2(in.Width() + Sc(6), sz.y - Sc(106)), 0, ImGuiWindowFlags_NoBackground);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float cw = ImGui::GetContentRegionAvail().x;
+    std::string pick;
+    for (size_t i = 0; i < A->folderExes.size(); i++) {
+        const std::string& e = A->folderExes[i];
+        ImVec2 rp = ImGui::GetCursorScreenPos();
+        float rh = Sc(56);
+        ImGui::PushID((int)i);
+        bool click = Hit("##f", rp, ImVec2(cw, rh));
+        bool hov = ImGui::IsItemHovered();
+        dl->AddRectFilled(rp, ImVec2(rp.x + cw, rp.y + rh), Hex(hov ? kCard2 : kCard), Sc(12));
+        if (i == 0) dl->AddRect(rp, ImVec2(rp.x + cw, rp.y + rh), Hex(kGreen, 160), Sc(12), 0, Sc(1));
+        Lane rl{rp.x + Sc(12), rp.x + cw - Sc(12), rtl};
+        float ic = Sc(36);
+        GameIcon(dl, ImVec2(rl.Start(0, ic), rp.y + (rh - ic) / 2), ic, e);
+        char size[32];
+        snprintf(size, sizeof(size), "%.1f MB", (double)PlatformFileSize(e) / (1024.0 * 1024.0));
+        float sw = TextSize(A->fontRegular, Sc(12), size).x;
+        Text(dl, A->fontRegular, 12, ImVec2(rl.End(0, sw), rp.y + Sc(20)), kMuted, size);
+        float tx = ic + Sc(10), maxw = rl.Width() - tx - sw - Sc(12);
+        TextStart(dl, rl, tx, rp.y + Sc(9), A->fontBold, 14, kText, A->Vis(Fit(BaseName(e), A->fontBold, 14, maxw)));
+        std::string rel = e.size() > A->folderPicked.size() ? e.substr(A->folderPicked.size()) : e;
+        TextStart(dl, rl, tx, rp.y + Sc(32), A->fontRegular, 11.5f, kMuted, A->Vis(Fit(rel, A->fontRegular, 11.5f, maxw)));
+        if (click) pick = e;
+        ImGui::PopID();
+        ImGui::SetCursorScreenPos(rp);
+        ImGui::Dummy(ImVec2(cw, rh + Sc(6)));
+    }
+    ImGui::EndChild();
+    if (!pick.empty()) {
+        A->showFolderPick = false;
+        std::string err;
+        if (!A->LaunchGame(pick, err)) A->Toast(err);
+    }
+}
+
 // ---- settings ----------------------------------------------------------------
 bool SettingToggleRow(ImDrawList* dl, const Lane& in, float y, const char* id, const char* label, bool* v) {
     TextStart(dl, in, 0, y + Sc(11), A->fontBold, 14, kText, label);
@@ -737,19 +892,26 @@ void DrawProcessPicker(float W, float H) {
     Lane in{p.x + Sc(16), p.x + sz.x - Sc(16), rtl};
     TextStart(fg, in, 0, p.y + Sc(16), A->fontBold, 17, kText, A->Tr("اختر اللعبة", "Choose the game"));
     if (IconButton("##pclose", ImVec2(in.End(0, Sc(36)), p.y + Sc(10)), Sc(36), IconX)) A->showProcessPicker = false;
-    TextStart(fg, in, 0, p.y + Sc(46), A->fontRegular, 12, kMuted, A->Tr("داخل Winlator اختر ملف اللعبة (exe) مو wine أو explorer", "In Winlator pick the game's .exe, not wine or explorer"));
-    StyledInput("##pf", A->procFilter, sizeof(A->procFilter), in.l, p.y + Sc(70), in.Width() - Sc(46));
+    TextStart(fg, in, 0, p.y + Sc(46), A->fontRegular, 12, kMuted, A->Tr("شغّل اللعبة من هنا، أو اختارها من البرامج الشغالة", "Start the game from here, or pick it from running programs"));
+    {
+        float half = (in.Width() - Sc(10)) / 2;
+        if (Button("##pexe", ImVec2(in.Start(0, half), p.y + Sc(70)), ImVec2(half, Sc(40)), A->Tr("ملف اللعبة (exe)", "Game file (exe)"))) A->PickGameExe();
+        if (Button("##pdir", ImVec2(in.Start(half + Sc(10), half), p.y + Sc(70)), ImVec2(half, Sc(40)), A->Tr("مجلد اللعبة", "Game folder"))) A->PickGameFolder();
+    }
+    TextStart(fg, in, 0, p.y + Sc(124), A->fontBold, 13, kMuted, A->Tr("البرامج الشغالة", "Running programs"));
+    float sy = p.y + Sc(148);
+    StyledInput("##pf", A->procFilter, sizeof(A->procFilter), in.l, sy, in.Width() - Sc(46));
     if (A->procFilter[0] == 0) {
         const char* ph = A->Tr("بحث بالاسم...", "Search by name...");
         float pw = TextSize(A->fontRegular, Sc(13), ph).x;
-        Text(fg, A->fontRegular, 13, ImVec2(rtl ? in.l + in.Width() - Sc(46) - pw - Sc(10) : in.l + Sc(10), p.y + Sc(78)), kMuted, ph, 160);
+        Text(fg, A->fontRegular, 13, ImVec2(rtl ? in.l + in.Width() - Sc(46) - pw - Sc(10) : in.l + Sc(10), sy + Sc(8)), kMuted, ph, 160);
     }
-    if (IconButton("##prefresh", ImVec2(in.r - Sc(38), p.y + Sc(68)), Sc(38), IconSearch)) {
+    if (IconButton("##prefresh", ImVec2(in.r - Sc(38), sy - Sc(2)), Sc(38), IconSearch)) {
         A->procList = ListProcesses();
         SortProcesses(A->procList);
     }
-    ImGui::SetCursorScreenPos(ImVec2(in.l, p.y + Sc(118)));
-    ImGui::BeginChild("##plist", ImVec2(in.Width() + Sc(6), sz.y - Sc(130)), 0, ImGuiWindowFlags_NoBackground);
+    ImGui::SetCursorScreenPos(ImVec2(in.l, sy + Sc(48)));
+    ImGui::BeginChild("##plist", ImVec2(in.Width() + Sc(6), p.y + sz.y - sy - Sc(60)), 0, ImGuiWindowFlags_NoBackground);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float cw = ImGui::GetContentRegionAvail().x;
     std::string filt = LowerAsciiStr(A->procFilter);
@@ -909,10 +1071,11 @@ void UiDrawPanel(App& a) {
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), Hex(kBg), Sc(22));
     dl->AddRect(ImVec2(0.5f, 0.5f), ImVec2(W - 0.5f, H - 0.5f), Hex(Accent(), 70), Sc(22), 0, Sc(1));
     DrawHeader(W);
-    bool modal = a.showProcessPicker || a.editIndex >= 0;
+    bool modal = a.showProcessPicker || a.editIndex >= 0 || a.showFolderPick;
     if (modal) ImGui::BeginDisabled();
     switch (a.screen) {
         case Screen::Cheats: DrawCheatsScreen(W, H); break;
+        case Screen::Games: DrawGamesScreen(W, H); break;
         case Screen::Scanner: DrawScannerScreen(W, H); break;
         case Screen::Settings: DrawSettingsScreen(W, H); break;
     }
@@ -923,7 +1086,8 @@ void UiDrawPanel(App& a) {
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(ImVec2(W, H));
         ImGui::Begin("##overlay", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings);
-        if (a.showProcessPicker) DrawProcessPicker(W, H);
+        if (a.showFolderPick) DrawFolderPick(W, H);
+        else if (a.showProcessPicker) DrawProcessPicker(W, H);
         else DrawEditPopup(W, H);
         ImGui::End();
     }
@@ -959,4 +1123,116 @@ void UiDrawBubble(App& a) {
     }
     if (!a.proc.Attached()) dl->AddCircleFilled(ImVec2(c.x - r * 0.52f, c.y + r * 0.52f), std::max(4.0f, r * 0.13f), Hex(kRed));
     ImGui::End();
+}
+
+// ---- mini panel over the game ------------------------------------------------------
+static int MiniRows(App& a, int* groups) {
+    int rows = 0, g = 0;
+    for (auto& e : a.table.entries) {
+        if (e.IsValue()) rows++;
+        else if (e.type == VarType::Group) g++;
+    }
+    if (groups) *groups = g;
+    return rows;
+}
+
+float UiMiniHeight(App& a) {
+    int groups = 0;
+    int rows = MiniRows(a, &groups);
+    float h = 84 + 56;  // header + status, footer
+    h += rows ? rows * 52.0f + groups * 28.0f : 90.0f;
+    return std::max(220.0f, std::min(h, 500.0f));
+}
+
+void UiDrawMini(App& a) {
+    A = &a;
+    if (g_lastTheme != a.settings.theme) { UiApplyStyle(a); g_lastTheme = a.settings.theme; }
+    ImGuiIO& io = ImGui::GetIO();
+    float W = io.DisplaySize.x, H = io.DisplaySize.y;
+    bool rtl = a.Rtl();
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(ImVec2(W, H));
+    ImGui::PushFont(a.fontRegular, 14 * a.scale);
+    ImGui::Begin("##mini", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings |
+                                        ImGuiWindowFlags_NoBringToFrontOnFocus);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    unsigned acc = Accent();
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), Hex(kBg, 245), Sc(18));
+    dl->AddRect(ImVec2(0.5f, 0.5f), ImVec2(W - 0.5f, H - 0.5f), Hex(acc, 120), Sc(18), 0, Sc(1.2f));
+    Lane ln{Sc(14), W - Sc(14), rtl};
+    // header: bolt + name at the start, open-full and close at the end
+    float is = Sc(22);
+    IconBolt(dl, ImVec2(ln.Start(0, is), Sc(14)), is, Hex(acc), true);
+    TextStart(dl, ln, is + Sc(8), Sc(15), a.fontBold, 15, acc, "CT.ENGINE");
+    float bs = Sc(34);
+    if (IconButton("##mclose", ImVec2(ln.End(0, bs), Sc(9)), bs, IconMinus)) a.wantBubble = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", a.Tr("رجوع للدائرة", "Back to the bubble"));
+    if (IconButton("##mfull", ImVec2(ln.End(bs + Sc(8), bs), Sc(9)), bs, IconExpand)) a.wantPanel = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", a.Tr("فتح اللوحة الكاملة", "Open the full panel"));
+    // status
+    bool on = a.proc.Attached();
+    float sy = Sc(52);
+    float dot = Sc(8);
+    dl->AddCircleFilled(ImVec2(ln.Start(0, dot) + dot / 2, sy + Sc(8)), dot / 2, on ? Hex(kGreen) : Hex(kRed));
+    char cnt[48];
+    snprintf(cnt, sizeof(cnt), a.settings.arabic ? "%d مفعّلة" : "%d on", a.ActiveCount());
+    const char* cv = a.Vis(cnt);
+    float cw0 = TextSize(a.fontRegular, Sc(12), cv).x;
+    Text(dl, a.fontRegular, 12, ImVec2(ln.End(0, cw0), sy + Sc(1)), kMuted, cv);
+    std::string st = on ? a.proc.Exe() : std::string(a.settings.arabic ? "غير متصل باللعبة" : "Not attached");
+    TextStart(dl, ln, dot + Sc(8), sy, a.fontRegular, 12.5f, on ? kText : kRed, a.Vis(Fit(st, a.fontRegular, 12.5f, ln.Width() - dot - cw0 - Sc(20))));
+    dl->AddLine(ImVec2(Sc(14), Sc(78)), ImVec2(W - Sc(14), Sc(78)), Hex(0x1E2236), Sc(1));
+
+    // list
+    float footer = Sc(56);
+    ImGui::SetCursorScreenPos(ImVec2(Sc(10), Sc(84)));
+    ImGui::BeginChild("##mlist", ImVec2(W - Sc(16), H - Sc(84) - footer), 0, ImGuiWindowFlags_NoBackground);
+    ImDrawList* cdl = ImGui::GetWindowDrawList();
+    float cw = ImGui::GetContentRegionAvail().x;
+    if (!a.tableLoaded || MiniRows(a, nullptr) == 0) {
+        const char* m = a.Tr("ماكو تفعيلات. افتح اللوحة واستدعِ ملف CT", "No cheats. Open the panel and load a CT file");
+        ImVec2 o = ImGui::GetCursorScreenPos();
+        std::string f = Fit(a.settings.arabic ? "ماكو تفعيلات. افتح اللوحة واستدعِ ملف CT" : "No cheats. Open the panel and load a CT file", a.fontRegular, 12.5f, cw - Sc(10));
+        (void)m;
+        const char* fv = a.Vis(f);
+        float tw = TextSize(a.fontRegular, Sc(12.5f), fv).x;
+        Text(cdl, a.fontRegular, 12.5f, ImVec2(o.x + (cw - tw) / 2, o.y + Sc(30)), kMuted, fv);
+        ImGui::Dummy(ImVec2(cw, Sc(70)));
+    }
+    for (size_t i = 0; a.tableLoaded && i < a.table.entries.size(); i++) {
+        CtEntry& e = a.table.entries[i];
+        ImVec2 rp = ImGui::GetCursorScreenPos();
+        Lane rl{rp.x + Sc(4), rp.x + cw - Sc(4), rtl};
+        ImGui::PushID((int)i);
+        if (e.type == VarType::Group) {
+            TextStart(cdl, rl, Sc(4), rp.y + Sc(5), a.fontBold, 12.5f, acc, a.Vis(Fit(e.description, a.fontBold, 12.5f, rl.Width())));
+            ImGui::Dummy(ImVec2(cw, Sc(28)));
+            ImGui::PopID();
+            continue;
+        }
+        if (!e.IsValue()) { ImGui::PopID(); continue; }
+        float rh = Sc(46);
+        Card(cdl, rp, ImVec2(cw, rh), e.active ? acc : kBorder, e.active ? 120 : 255);
+        Lane in{rp.x + Sc(12), rp.x + cw - Sc(12), rtl};
+        if (Toggle("##t", ImVec2(in.End(0, Sc(46)), rp.y + (rh - Sc(26)) / 2), e.active, on, 46, 26)) a.ToggleEntry(i);
+        float maxw = in.Width() - Sc(56);
+        std::string val;
+        if (e.hotkeyVk) val = HotkeyName(e.hotkeyVk, e.hotkeyMods) + "  ·  ";
+        const EntryRuntime& r = a.rt[i];
+        val += e.active ? e.value : (r.current.empty() ? "-" : r.current);
+        TextStart(cdl, in, 0, rp.y + Sc(6), a.fontBold, 13.5f, kText, a.Vis(Fit(e.description, a.fontBold, 13.5f, maxw)));
+        TextStart(cdl, in, 0, rp.y + Sc(26), a.fontRegular, 11, kMuted, a.Vis(Fit(val, a.fontRegular, 11, maxw)));
+        ImGui::PopID();
+        ImGui::SetCursorScreenPos(rp);
+        ImGui::Dummy(ImVec2(cw, rh + Sc(6)));
+    }
+    ImGui::EndChild();
+    // footer
+    float fy = H - footer + Sc(8);
+    float half = (W - Sc(28) - Sc(8)) / 2;
+    if (Button("##mrestore", ImVec2(ln.Start(0, half), fy), ImVec2(half, Sc(36)), a.Tr("استرجاع الكل", "Restore all"), 1, a.tableLoaded)) a.RestoreAll();
+    if (Button("##mpanel", ImVec2(ln.Start(half + Sc(8), half), fy), ImVec2(half, Sc(36)), a.Tr("اللوحة الكاملة", "Full panel"))) a.wantPanel = true;
+    ImGui::End();
+    DrawToast(W, H + Sc(kNavH) - footer);
+    ImGui::PopFont();
 }

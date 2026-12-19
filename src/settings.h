@@ -1,6 +1,12 @@
 // CT.ENGINE - settings saved in CT.ENGINE.ini next to the program
 #pragma once
 #include <string>
+#include <vector>
+
+struct LibraryGame {
+    std::string path;  // game exe
+    std::string ct;    // CT table used with it ("" if none yet)
+};
 
 struct Settings {
     int theme = 0;            // 0 cyan, 1 pink, 2 green, 3 purple
@@ -19,6 +25,7 @@ struct Settings {
     int bubbleX = -1, bubbleY = -1;
     std::string lastProcess;  // exe name to auto-attach
     std::string lastCt;       // last loaded table
+    std::vector<LibraryGame> library;  // games started from CT.ENGINE, most recent first
 
     void Load();
     void Save() const;

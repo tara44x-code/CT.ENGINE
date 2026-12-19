@@ -18,6 +18,7 @@
 
 // ---------------- fake platform ----------------
 static double g_time = 0;
+static bool g_mini = false;
 double PlatformTime() { return g_time; }
 bool PlatformOpenCtDialog(std::string&) { return false; }
 bool PlatformReadFile(const std::string& path, std::string& out) {
@@ -36,6 +37,15 @@ std::string HotkeyName(int vk, int mods) {
     return s + std::string(1, (char)vk);
 }
 bool PlatformSaveCtDialog(const std::string&, std::string&) { return false; }
+void PlatformSleep(int) {}
+bool PlatformPickExe(std::string&) { return false; }
+bool PlatformPickFolder(std::string&) { return false; }
+bool PlatformFileExists(const std::string&) { return true; }
+long long PlatformFileSize(const std::string& p) { return p.find("Game") != std::string::npos ? 48000000 : 650000; }
+std::vector<std::string> PlatformListFiles(const std::string&, const char*, int) { return {}; }
+bool PlatformLaunch(const std::string&, unsigned long& pid, std::string&) { pid = 4120; return true; }
+std::string PlatformProcessPath(unsigned long) { return ""; }
+unsigned long long PlatformExeIcon(const std::string&) { return 0; }
 bool PlatformWriteFile(const std::string&, const std::string&) { return true; }
 bool Settings::LoadEntryKey(const std::string&, const std::string&, int&, int&) const { return false; }
 void Settings::SaveEntryKey(const std::string&, const std::string&, int, int) const {}
@@ -283,6 +293,7 @@ int main(int argc, char** argv) {
             app.Tick();
             ImGui::NewFrame();
             if (bubble) UiDrawBubble(app);
+            else if (g_mini) UiDrawMini(app);
             else UiDrawPanel(app);
             ImGui::Render();
             HandleTextures(ImGui::GetDrawData());
@@ -325,6 +336,22 @@ int main(int argc, char** argv) {
     frames(false, "6-cheats-english-pink");
     app.settings.arabic = true;
     app.settings.theme = 0;
+    app.settings.library = {{"D:\\Games\\Hollow Knight\\hollow_knight.exe", "D:\\Games\\Hollow Knight\\HollowKnight.CT"},
+                            {"D:\\Games\\TestGame\\TestGame.exe", "D:\\Games\\TestGame\\TestGame.CT"},
+                            {"E:\\Portable\\OldGame\\game.exe", ""}};
+    app.screen = Screen::Games;
+    frames(false, "8-games");
+    app.folderPicked = "D:\\Games\\Hollow Knight";
+    app.folderExes = {"D:\\Games\\Hollow Knight\\hollow_knight.exe", "D:\\Games\\Hollow Knight\\tools\\launcher.exe"};
+    app.showFolderPick = true;
+    frames(false, "8b-folder");
+    app.showFolderPick = false;
+    app.screen = Screen::Cheats;
+    W = (int)(kMiniW * scale);
+    H = (int)(UiMiniHeight(app) * scale);
+    g_mini = true;
+    frames(false, "9-mini");
+    g_mini = false;
     W = H = (int)(60 * scale);
     frames(true, "7-bubble");
     // no table / not attached

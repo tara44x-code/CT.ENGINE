@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 #include "app.h"
 #include "winutil.h"
@@ -143,6 +144,49 @@ int RunSelfTest(App& a, const std::wstring& ctPath, const std::string& exeName, 
         Ticks(a, 3);
     }
 
+    Log("%s: %d failure(s)", g_fails ? "FAILED" : "ALL PASSED", g_fails);
+    fclose(g_log);
+    return g_fails ? 1 : 0;
+}
+
+// CT.ENGINE.exe --selftest-launch C:\\path\\TestGame.exe [log]
+// Starts the game the way the Games tab does and checks: started from its folder, attached, CT found next to it.
+int RunLaunchTest(App& a, const std::wstring& exePath, const std::wstring& logPath) {
+    g_log = _wfopen(logPath.c_str(), L"w");
+    g_fails = 0;
+    a.settings = Settings();
+    a.settings.notify = false;
+    std::string exe = ToUtf8(exePath);
+    Log("CT.ENGINE %s launch test: %s", CT_VERSION, exe.c_str());
+    std::vector<std::string> exes = GameExeCandidates(PlatformListFiles(DirName(exe), ".exe", 2));
+    bool listed = false;
+    for (auto& e : exes) listed |= LowerAsciiCopy(e) == LowerAsciiCopy(exe);
+    Log("  folder exes: %zu", exes.size());
+    Expect(listed, "game folder scan lists TestGame.exe");
+    std::string ct = a.FindCtFor(exe);
+    Log("  CT found: %s", ct.c_str());
+    Expect(LowerAsciiCopy(BaseName(ct)) == "testgame.ct", "CT next to the game is found");
+    std::string err;
+    Expect(a.LaunchGame(exe, err), "start the game from CT.ENGINE");
+    if (!err.empty()) Log("  error: %s", err.c_str());
+    Expect(a.tableLoaded && a.table.fileName == "TestGame.CT", "its CT loaded automatically");
+    Expect(a.proc.Attached() && a.proc.Pid() == a.launchedPid, "attached to the started game");
+    std::string path = LowerAsciiCopy(PlatformProcessPath(a.launchedPid));
+    Log("  started path: %s", path.c_str());
+    Expect(path == LowerAsciiCopy(exe), "process path matches the chosen exe");
+    Ticks(a, 5);
+    int health = FindEntry(a, "Health");
+    Expect(health >= 0 && a.rt[(size_t)health].resolved && !a.rt[(size_t)health].current.empty(), "reads Health from the started game");
+    Expect(!a.settings.library.empty() && LowerAsciiCopy(a.settings.library[0].path) == LowerAsciiCopy(exe) &&
+               LowerAsciiCopy(BaseName(a.settings.library[0].ct)) == "testgame.ct",
+           "game added to the library with its CT");
+    // close the game: CT.ENGINE must notice
+    HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, a.launchedPid);
+    if (h) { TerminateProcess(h, 0); CloseHandle(h); }
+    Sleep(500);
+    a.launchTime = -1000;  // past the launcher watch
+    Ticks(a, 3);
+    Expect(!a.proc.Attached(), "notices the game closed");
     Log("%s: %d failure(s)", g_fails ? "FAILED" : "ALL PASSED", g_fails);
     fclose(g_log);
     return g_fails ? 1 : 0;

@@ -12,7 +12,7 @@
 
 struct ImFont;
 
-enum class Screen { Cheats, Scanner, Settings };
+enum class Screen { Cheats, Games, Scanner, Settings };
 
 struct EntryRuntime {
     bool resolved = false;
@@ -40,6 +40,15 @@ struct App {
     int editIndex = -1;  // entry being edited
     char editBuf[64] = {0};
 
+    // games started from CT.ENGINE
+    std::string currentGamePath;   // exe we launched (for the library)
+    unsigned long launchedPid = 0;
+    std::string launchDir;         // lower-case folder of that exe
+    double launchTime = -1000;
+    bool showFolderPick = false;   // list of exe files found in a chosen folder
+    std::string folderPicked;
+    std::vector<std::string> folderExes;
+
     int captureTarget = -2;  // waiting for a key press: -1 = open/close key, >= 0 = that cheat, -2 = nothing
     const char* rendererName = "";
 
@@ -48,6 +57,7 @@ struct App {
 
     // window requests, handled by the platform layer
     bool wantBubble = false;  // collapse to the floating bubble
+    bool wantPanel = false;   // open the full panel (from the mini panel)
     bool wantExit = false;
     bool settingsDirty = false;
     bool hotkeysDirty = false;
@@ -70,7 +80,13 @@ struct App {
     void AddScanResult(uint64_t addr);
     int ActiveCount() const;
     void SetEntryKey(size_t i, int vk, int mods);  // vk 0 clears
-    int RestoreAll();                               // turns everything off and writes the original values back
+    int RestoreAll();
+    bool LaunchGame(const std::string& exePath, std::string& err);
+    void PickGameExe();      // file dialog -> launch
+    void PickGameFolder();   // folder dialog -> exe list (or launch if only one)
+    void LibraryTouch(const std::string& exePath, const std::string& ctPath);
+    void LibraryRemove(size_t i);
+    std::string FindCtFor(const std::string& exePath);  // library, profile or a .CT file next to the game                               // turns everything off and writes the original values back
     bool ExportCt(const std::string& path, std::string& err);
     // called by the window code while captureTarget != -2. returns true when the key was used
     bool OnKeyCaptured(int vk, int mods);
@@ -87,6 +103,12 @@ private:
     void ResolveAll();
 };
 
+std::string BaseName(const std::string& path);
+std::string DirName(const std::string& path);
+std::string LowerAsciiCopy(std::string s);
+// keeps the exe files that look like the game (drops installers, crash reporters...), biggest first
+std::vector<std::string> GameExeCandidates(const std::vector<std::string>& exes);
+
 // ---- implemented by the platform layer (main.cpp) ----
 bool PlatformOpenCtDialog(std::string& path);
 bool PlatformReadFile(const std::string& path, std::string& out);
@@ -95,4 +117,14 @@ bool PlatformWriteFile(const std::string& path, const std::string& data);
 void PlatformOpenUrl(const std::string& url);
 void PlatformNotify(const std::string& text);
 double PlatformTime();
+void PlatformSleep(int ms);
+bool PlatformPickExe(std::string& path);
+bool PlatformPickFolder(std::string& path);
+bool PlatformFileExists(const std::string& path);
+long long PlatformFileSize(const std::string& path);
+// files with this extension (lower-case, e.g. ".exe") in dir and its sub-folders up to `depth` levels
+std::vector<std::string> PlatformListFiles(const std::string& dir, const char* ext, int depth);
+bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string& err);  // starts in the exe's own folder
+std::string PlatformProcessPath(unsigned long pid);                                // full exe path of a process
+unsigned long long PlatformExeIcon(const std::string& exe);                         // ImTextureID, 0 if none
 std::string HotkeyName(int vk, int mods);

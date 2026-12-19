@@ -49,6 +49,14 @@ jobs:
           if ($p.ExitCode -ne 0) { Get-Content selftest2.log; throw "second self test failed" }
           "TestGame confirmed Money = 999999 written by CT.ENGINE"
 
+      - name: Start a game from CT.ENGINE (Games tab, CT next to the game, attach, library)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath build\bin\CT.ENGINE.exe -ArgumentList '--selftest-launch', "$PWD\build\bin\TestGame.exe", "$PWD\launchtest.log" -Wait -PassThru
+          Get-Content launchtest.log
+          Get-Process TestGame -ErrorAction SilentlyContinue | Stop-Process
+          if ($p.ExitCode -ne 0) { throw "launch test failed with code $($p.ExitCode)" }
+
       - name: Screenshots of every screen
         shell: pwsh
         run: |
@@ -76,7 +84,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory pub | Out-Null
-          Copy-Item shots\*.png, shots\CT.ENGINE.log, selftest.log pub\
+          Copy-Item shots\*.png, shots\CT.ENGINE.log, selftest.log, launchtest.log pub\
           New-Item -ItemType Directory pub\opengl | Out-Null
           Copy-Item shots-gl\*.png, shots-gl\CT.ENGINE.log pub\opengl\
           Set-Location pub
@@ -109,6 +117,7 @@ jobs:
             selftest.log
             selftest2.log
             game-report.txt
+            launchtest.log
             shots/
             shots-gl/
 
