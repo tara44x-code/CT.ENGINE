@@ -314,6 +314,50 @@ int main(int argc, char** argv) {
     };
     W = (int)(kPanelW * scale);
     H = (int)(kPanelH * scale);
+    // ---- click tests: press a point for a few frames, then release
+    int clickFails = 0;
+    auto click = [&](float x, float y) {
+        for (int f = 0; f < 6; f++) {
+            g_time += 0.05;
+            io.DisplaySize = ImVec2((float)W, (float)H);
+            io.DeltaTime = 0.05f;
+            io.AddMousePosEvent(x * scale, y * scale);
+            if (f == 2) io.AddMouseButtonEvent(0, true);
+            if (f == 3) io.AddMouseButtonEvent(0, false);
+            ImGui::NewFrame();
+            UiDrawPanel(app);
+            ImGui::Render();
+            HandleTextures(ImGui::GetDrawData());
+        }
+    };
+    auto expect = [&](bool ok, const char* what) { printf("%s  %s\n", ok ? "PASS" : "FAIL", what); if (!ok) clickFails++; };
+    app.settings.builtinBrowser = true;
+    app.showProcessPicker = true;  app.procList = ListProcesses();
+    click(270, 150);  // "Game file (exe)" button in the choose-game window
+    expect(app.browserOpen && app.browseMode == BrowseMode::GameExe && !app.showProcessPicker, "choose game -> Game file opens the browser");
+    click(94, 40);    // back: inside the browser at the drives list it closes the browser
+    expect(!app.browserOpen, "back button closes the browser");
+    app.showProcessPicker = true;
+    click(115, 150);  // "Game folder" button
+    expect(app.browserOpen && app.browseMode == BrowseMode::GameFolder, "choose game -> Game folder opens the browser");
+    click(49, 104);   // X close (browser card starts at y 70)
+    expect(!app.browserOpen, "X closes the browser");
+    app.showProcessPicker = true;
+    click(94, 40);
+    expect(!app.showProcessPicker, "back button closes the choose-game window");
+    app.screen = Screen::Cheats; app.history.clear();
+    click(244, 700);  // nav: Games tab (second from the right)
+    expect(app.screen == Screen::Games, "nav opens Games");
+    click(94, 40);
+    expect(app.screen == Screen::Cheats, "back returns to the previous screen");
+    app.editIndex = 2;  // Money
+    snprintf(app.editBuf, sizeof(app.editBuf), "777");
+    click(275, 409);    // "Save & apply" in the edit window
+    expect(app.editIndex == -1 && app.table.entries[2].value == "777", "edit window Save button writes the value");
+    printf("click tests: %d failure(s)\n", clickFails);
+    if (clickFails && getenv("CT_CLICK_TESTS_ONLY")) return 1;
+    if (getenv("CT_CLICK_TESTS_ONLY")) return 0;
+    app.screen = Screen::Cheats; app.history.clear(); app.toast.clear();
     // freeze the first value
     for (size_t i = 0; i < app.table.entries.size(); i++)
         if (app.table.entries[i].IsValue()) { app.ToggleEntry(i); break; }

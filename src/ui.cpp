@@ -215,14 +215,14 @@ const float kHeaderH = 80, kNavH = 74;
 // back: closes the open window first, then goes to the previous screen
 void DrawBackButton(float W) {
     Lane ln{Sc(20), W - Sc(20), A->Rtl()};
-    bool can = A->CanGoBack();
+    if (!A->CanGoBack()) return;  // nothing to go back to: keep the header clean
     ImVec2 p(ln.End(Sc(52), Sc(44)), Sc(18));
     ImGui::PushID("back");
     bool c = IconButton("##back", p, Sc(44), IconBack);
     ImGui::PopID();
-    if (!can) ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + Sc(44), p.y + Sc(44)), Hex(kBg, 150), Sc(12));
+    ImGui::GetWindowDrawList()->AddRect(p, ImVec2(p.x + Sc(44), p.y + Sc(44)), Hex(Accent(), 160), Sc(12), 0, Sc(1.2f));
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", A->Tr("رجوع", "Back"));
-    if (c && can) A->GoBack();
+    if (c) A->GoBack();
 }
 
 void DrawHeader(float W) {
@@ -677,7 +677,6 @@ void DrawFolderPick(float W, float H) {
     ImDrawList* fg = ImGui::GetWindowDrawList();
     bool rtl = A->Rtl();
     fg->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(4, 5, 10, 215), Sc(22));
-    Hit("##fbg", ImVec2(0, 0), ImVec2(W, H));
     ImVec2 p(Sc(14), Sc(60)), sz(W - Sc(28), H - Sc(80));
     fg->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(kBg), Sc(18));
     fg->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(Accent(), 120), Sc(18), 0, Sc(1));
@@ -729,7 +728,6 @@ void DrawBrowser(float W, float H) {
     ImDrawList* fg = ImGui::GetWindowDrawList();
     bool rtl = A->Rtl(), ar = A->settings.arabic;
     fg->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(4, 5, 10, 215), Sc(22));
-    Hit("##bbg", ImVec2(0, 0), ImVec2(W, H));
     ImVec2 p(Sc(14), Sc(70)), sz(W - Sc(28), H - Sc(84));
     fg->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(kBg), Sc(18));
     fg->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(Accent(), 120), Sc(18), 0, Sc(1));
@@ -1012,7 +1010,6 @@ void DrawProcessPicker(float W, float H) {
     bool rtl = A->Rtl();
     fg->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(4, 5, 10, 215), Sc(22));
     ImVec2 p(Sc(14), Sc(60)), sz(W - Sc(28), H - Sc(80));
-    Hit("##pickbg", ImVec2(0, 0), ImVec2(W, H));  // swallow clicks behind
     fg->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(kBg), Sc(18));
     fg->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(Accent(), 120), Sc(18), 0, Sc(1));
     Lane in{p.x + Sc(16), p.x + sz.x - Sc(16), rtl};
@@ -1091,7 +1088,6 @@ void DrawEditPopup(float W, float H) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     bool rtl = A->Rtl();
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(4, 5, 10, 200), Sc(22));
-    Hit("##editbg", ImVec2(0, 0), ImVec2(W, H));
     ImVec2 sz(W - Sc(48), Sc(190)), p(Sc(24), (H - Sc(190)) / 2);
     dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(kBg), Sc(18));
     dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(Accent(), 140), Sc(18), 0, Sc(1));
@@ -1212,6 +1208,7 @@ void UiDrawPanel(App& a) {
     if (modal) {  // a separate window so it sits above the panel's scrolling lists
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(ImVec2(W, H));
+        // its own window on top: it receives every click, so nothing behind it can be pressed
         ImGui::Begin("##overlay", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings);
         if (a.browserOpen) DrawBrowser(W, H);
         else if (a.showFolderPick) DrawFolderPick(W, H);

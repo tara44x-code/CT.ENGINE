@@ -11,6 +11,19 @@ permissions:
   contents: write
 
 jobs:
+  ui-clicks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests (Linux)
+        run: |
+          g++ -std=c++17 -O1 -fsanitize=address,undefined tests/unit_tests.cpp src/xml.cpp src/cttable.cpp src/arabic.cpp -o unit_tests
+          ./unit_tests
+      - name: Click tests on the real UI code (buttons, back, overlays)
+        run: |
+          ./tools/preview/build.sh
+          CT_CLICK_TESTS_ONLY=1 /tmp/ctpreview . tests/preview.CT /tmp 1
+
   windows:
     runs-on: windows-latest
     steps:

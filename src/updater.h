@@ -5,7 +5,7 @@
 #include <string>
 #include <thread>
 
-#define CT_VERSION "1.3.0"
+#define CT_VERSION "1.3.1"
 #define CT_REPO_OWNER "tara44x-code"
 #define CT_REPO_NAME "CT.ENGINE"
 #define CT_PROJECT_URL "https://github.com/tara44x-code/CT.ENGINE"

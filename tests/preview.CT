@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CheatTable CheatEngineTableVersion="45">
+  <CheatEntries>
+    <CheatEntry>
+      <ID>0</ID>
+      <Description>"Health"</Description>
+      <LastState Value="100"/>
+      <VariableType>4 Bytes</VariableType>
+      <Address>TestGame.exe+5000</Address>
+    </CheatEntry>
+    <CheatEntry>
+      <ID>1</ID>
+      <Description>"Ammo"</Description>
+      <LastState Value="99"/>
+      <VariableType>4 Bytes</VariableType>
+      <Address>TestGame.exe+5004</Address>
+    </CheatEntry>
+    <CheatEntry>
+      <ID>2</ID>
+      <Description>"Money"</Description>
+      <LastState Value="999999"/>
+      <VariableType>4 Bytes</VariableType>
+      <Address>TestGame.exe+5008</Address>
+    </CheatEntry>
+    <CheatEntry>
+      <ID>3</ID>
+      <Description>"Speed"</Description>
+      <LastState Value="2"/>
+      <VariableType>Float</VariableType>
+      <Address>TestGame.exe+500C</Address>
+    </CheatEntry>
+    <CheatEntry>
+      <ID>4</ID>
+      <Description>"Player"</Description>
+      <GroupHeader>1</GroupHeader>
+      <CheatEntries>
+    <CheatEntry>
+      <ID>5</ID>
+      <Description>"Run speed"</Description>
+      <LastState Value="5"/>
+      <VariableType>Float</VariableType>
+      <Address>TestGame.exe+5010</Address>
+      <Offsets>
+        <Offset>C</Offset>
+        <Offset>10</Offset>
+      </Offsets>
+    </CheatEntry>
+      </CheatEntries>
+    </CheatEntry>
+    <CheatEntry>
+      <ID>6</ID>
+      <Description>"God mode (script)"</Description>
+      <VariableType>Auto Assembler Script</VariableType>
+      <AssemblerScript><![CDATA[[ENABLE]
+// scripts are shown but not executed by CT.ENGINE yet
+[DISABLE]
+]]></AssemblerScript>
+    </CheatEntry>
+  </CheatEntries>
+</CheatTable>
