@@ -1,0 +1,77 @@
+// CT.ENGINE - TestGame: a tiny "game" with values to change.
+// Use it to try CT.ENGINE on a PC or inside Winlator / GameHub before real games.
+//   Health  : goes down by 1 every 200 ms (freeze it!)
+//   Ammo    : goes down when you press SPACE in the console
+//   Money   : 500
+//   Speed   : 1.0 (float)
+//   Run speed: float behind a pointer chain  [TestGame.exe+data+10] -> +10 -> +C
+//
+// Options:  --expect-money N  --timeout SEC   exit 0 as soon as Money == N (used by automated tests)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include <conio.h>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+struct Stats {
+    char pad[0xC];
+    float runSpeed;  // +0xC
+};
+struct Player {
+    char pad[0x10];
+    Stats* stats;  // +0x10
+};
+struct GameData {
+    int32_t health;  // +0x0
+    int32_t ammo;    // +0x4
+    int32_t money;   // +0x8
+    float speed;     // +0xC
+    Player* player;  // +0x10
+};
+
+// Keep the data in its own section so the CT file can use TestGame.exe+offset.
+#pragma section(".ctdata", read, write)
+__declspec(allocate(".ctdata")) volatile GameData g_data = {100, 30, 500, 1.0f, nullptr};
+
+int main(int argc, char** argv) {
+    long long expectMoney = -1;
+    int timeout = 0;
+    for (int i = 1; i + 1 < argc; i++) {
+        if (!strcmp(argv[i], "--expect-money")) expectMoney = atoll(argv[i + 1]);
+        if (!strcmp(argv[i], "--timeout")) timeout = atoi(argv[i + 1]);
+    }
+    Player* p = (Player*)calloc(1, sizeof(Player));
+    p->stats = (Stats*)calloc(1, sizeof(Stats));
+    p->stats->runSpeed = 2.5f;
+    g_data.player = p;
+
+    SetConsoleOutputCP(CP_UTF8);
+    printf("CT.ENGINE TestGame - PID %lu\n", GetCurrentProcessId());
+    printf("Open CT.ENGINE, load TestGame.CT and toggle the cheats.\n\n");
+    DWORD start = GetTickCount();
+    DWORD lastPrint = 0;
+    for (;;) {
+        Sleep(200);
+        if (g_data.health > 0) g_data.health = g_data.health - 1;
+        else g_data.health = 100;
+        if (_kbhit() && _getch() == ' ' && g_data.ammo > 0) g_data.ammo = g_data.ammo - 1;
+        DWORD now = GetTickCount();
+        if (now - lastPrint >= 1000) {
+            printf("Health=%3d  Ammo=%2d  Money=%-8d  Speed=%.2f  Run=%.2f\n", (int)g_data.health, (int)g_data.ammo, (int)g_data.money, (double)g_data.speed,
+                   (double)g_data.player->stats->runSpeed);
+            fflush(stdout);
+            lastPrint = now;
+        }
+        if (expectMoney >= 0 && g_data.money == expectMoney) {
+            printf("Money reached %lld - OK\n", expectMoney);
+            return 0;
+        }
+        if (timeout > 0 && now - start > (DWORD)timeout * 1000) {
+            printf("timeout\n");
+            return expectMoney >= 0 ? 1 : 0;
+        }
+    }
+}

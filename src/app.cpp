@@ -1,0 +1,191 @@
+// CT.ENGINE - application logic
+#include "app.h"
+
+#include <cstdio>
+
+#include "arabic.h"
+
+static const int kVkF1 = 0x70;
+
+static std::string BaseName(const std::string& p) {
+    size_t s = p.find_last_of("\\/");
+    return s == std::string::npos ? p : p.substr(s + 1);
+}
+
+const char* App::Vis(const std::string& logical) {
+    auto it = visCache_.find(logical);
+    if (it != visCache_.end()) return it->second.c_str();
+    if (visCache_.size() > 4000) visCache_.clear();  // values change all the time; keep the cache bounded
+    return visCache_.emplace(logical, ArabicVisual(logical)).first->second.c_str();
+}
+
+const char* App::Tr(const char* ar, const char* en) { return Vis(settings.arabic ? ar : en); }
+
+void App::Toast(const std::string& text) {
+    toast = text;
+    toastUntil = PlatformTime() + 2.5;
+    if (settings.notify) PlatformNotify(text);
+}
+
+bool App::LoadCt(const std::string& path, std::string& err) {
+    std::string data;
+    if (!PlatformReadFile(path, data)) { err = settings.arabic ? "تعذر فتح الملف" : "Cannot open the file"; return false; }
+    return LoadCtText(data, path, err);
+}
+
+bool App::LoadCtText(const std::string& xml, const std::string& path, std::string& err) {
+    CtTable t;
+    if (!LoadCtFromString(xml, t, err)) return false;
+    t.path = path;
+    t.fileName = BaseName(path);
+    int k = 0;
+    for (auto& e : t.entries)
+        if (e.IsValue() && k < 12) e.hotkeyVk = kVkF1 + k++;
+    table = std::move(t);
+    rt.assign(table.entries.size(), EntryRuntime());
+    tableLoaded = true;
+    settings.lastCt = path;
+    if (proc.Attached()) settings.SetProfile(proc.Exe(), path);
+    settingsDirty = hotkeysDirty = true;
+    if (!proc.Attached()) TryAutoAttach();
+    ResolveAll();
+    return true;
+}
+
+bool App::AttachPid(unsigned long pid, std::string& err) {
+    for (auto& e : table.entries) e.active = false;
+    if (!proc.Attach(pid, err)) return false;
+    rt.assign(table.entries.size(), EntryRuntime());
+    settings.lastProcess = proc.Exe();
+    settingsDirty = true;
+    if (!tableLoaded) {
+        std::string prof = settings.ProfileFor(proc.Exe()), e2;
+        if (!prof.empty()) LoadCt(prof, e2);
+    } else if (!table.path.empty()) {
+        settings.SetProfile(proc.Exe(), table.path);
+    }
+    ResolveAll();
+    Toast(std::string(settings.arabic ? "تم الاتصال: " : "Attached: ") + proc.Exe());
+    return true;
+}
+
+void App::TryAutoAttach() {
+    lastAutoAttach_ = PlatformTime();
+    std::vector<std::string> names;
+    if (!table.processHint.empty()) names.push_back(table.processHint);
+    if (!settings.lastProcess.empty()) names.push_back(settings.lastProcess);
+    for (auto& n : names) {
+        unsigned long pid = FindProcessByName(n);
+        std::string err;
+        if (pid && AttachPid(pid, err)) return;
+    }
+}
+
+void App::ResolveAll() {
+    if (rt.size() != table.entries.size()) rt.assign(table.entries.size(), EntryRuntime());
+    if (!proc.Attached()) {
+        for (auto& r : rt) r = EntryRuntime();
+        return;
+    }
+    AddressResolver res = proc.Resolver();
+    for (size_t i = 0; i < table.entries.size(); i++) {
+        const CtEntry& e = table.entries[i];
+        EntryRuntime& r = rt[i];
+        if (!e.IsValue()) continue;
+        r.error.clear();
+        r.resolved = ResolveEntry(e, res, r.addr, r.error);
+    }
+}
+
+void App::Tick() {
+    if (proc.Attached() && !proc.Alive()) {
+        proc.Detach();
+        for (auto& e : table.entries) e.active = false;
+        Toast(settings.arabic ? "اللعبة انغلقت" : "The game closed");
+    }
+    if (!proc.Attached()) {
+        if (PlatformTime() - lastAutoAttach_ > 2.0) TryAutoAttach();
+        if (!proc.Attached()) { ResolveAll(); return; }
+    }
+    ResolveAll();
+    for (size_t i = 0; i < table.entries.size(); i++) {
+        CtEntry& e = table.entries[i];
+        EntryRuntime& r = rt[i];
+        if (!e.IsValue() || !r.resolved) { r.current.clear(); continue; }
+        if (e.active && !e.value.empty()) proc.WriteValueText(r.addr, e.type, e.showAsHex, e.value);
+        if (!proc.ReadValueText(r.addr, e.type, e.showAsHex, r.current)) {
+            r.current.clear();
+            r.error = "read failed";
+        }
+    }
+}
+
+void App::ToggleEntry(size_t i) {
+    if (i >= table.entries.size()) return;
+    CtEntry& e = table.entries[i];
+    if (!e.IsValue()) return;
+    if (!proc.Attached()) {
+        Toast(settings.arabic ? "اختر اللعبة أولاً" : "Choose the game first");
+        return;
+    }
+    EntryRuntime& r = rt[i];
+    if (!e.active && !r.resolved) {
+        Toast(std::string(settings.arabic ? "العنوان غير صالح: " : "Bad address: ") + r.error);
+        return;
+    }
+    e.active = !e.active;
+    if (e.active) {
+        if (e.value.empty()) e.value = r.current;
+        proc.WriteValueText(r.addr, e.type, e.showAsHex, e.value);
+    }
+    Toast(std::string(e.active ? (settings.arabic ? "تم تفعيل: " : "On: ") : (settings.arabic ? "تم إيقاف: " : "Off: ")) + e.description);
+}
+
+bool App::SetEntryValue(size_t i, const std::string& text) {
+    if (i >= table.entries.size()) return false;
+    CtEntry& e = table.entries[i];
+    uint8_t tmp[8];
+    if (!ValueToBytes(e.type, e.showAsHex, text, tmp)) return false;
+    e.value = text;
+    if (proc.Attached() && rt[i].resolved) proc.WriteValueText(rt[i].addr, e.type, e.showAsHex, text);
+    return true;
+}
+
+void App::AddScanResult(uint64_t addr) {
+    if (!tableLoaded) {
+        table = CtTable();
+        table.fileName = settings.arabic ? "قائمتي" : "My list";
+        tableLoaded = true;
+    }
+    CtEntry e;
+    char b[64];
+    snprintf(b, sizeof(b), "%llX", (unsigned long long)addr);
+    e.address = b;
+    e.description = std::string(settings.arabic ? "عنوان " : "Address ") + b;
+    e.type = Scanner::ToVarType(scanner.Type());
+    e.typeText = VarTypeName(e.type);
+    e.custom = true;
+    std::string cur;
+    if (proc.ReadValueText(addr, e.type, false, cur)) e.value = cur;
+    int used = 0;
+    for (auto& x : table.entries)
+        if (x.hotkeyVk) used++;
+    if (used < 12) {
+        for (int k = 0; k < 12; k++) {
+            bool taken = false;
+            for (auto& x : table.entries) taken |= x.hotkeyVk == kVkF1 + k;
+            if (!taken) { e.hotkeyVk = kVkF1 + k; break; }
+        }
+    }
+    table.entries.push_back(e);
+    table.valueCount++;
+    rt.push_back(EntryRuntime());
+    hotkeysDirty = true;
+    Toast(settings.arabic ? "تمت الإضافة إلى التفعيلات" : "Added to the cheat list");
+}
+
+int App::ActiveCount() const {
+    int n = 0;
+    for (auto& e : table.entries) n += e.active ? 1 : 0;
+    return n;
+}

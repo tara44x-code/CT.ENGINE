@@ -1,0 +1,149 @@
+// CT.ENGINE - end-to-end self test against the bundled TestGame.exe
+// Usage: CT.ENGINE.exe --selftest TestGame.CT TestGame.exe [log file]
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+#include "app.h"
+#include "winutil.h"
+
+static FILE* g_log = nullptr;
+static int g_fails = 0;
+
+static void Log(const char* fmt, ...) {
+    char b[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(b, sizeof(b), fmt, ap);
+    va_end(ap);
+    if (g_log) { fprintf(g_log, "%s\n", b); fflush(g_log); }
+}
+
+static void Expect(bool ok, const char* what) {
+    Log("%s  %s", ok ? "PASS" : "FAIL", what);
+    if (!ok) g_fails++;
+}
+
+static int FindEntry(App& a, const char* name) {
+    for (size_t i = 0; i < a.table.entries.size(); i++)
+        if (a.table.entries[i].description == name) return (int)i;
+    return -1;
+}
+
+static void Ticks(App& a, int n) {
+    for (int i = 0; i < n; i++) { a.Tick(); Sleep(100); }
+}
+
+int RunSelfTest(App& a, const std::wstring& ctPath, const std::string& exeName, const std::wstring& logPath) {
+    g_log = _wfopen(logPath.c_str(), L"w");
+    a.settings = Settings();  // defaults, nothing from the ini
+    a.settings.notify = false;
+    Log("CT.ENGINE %s self test", CT_VERSION);
+
+    std::string err;
+    bool loaded = a.LoadCt(ToUtf8(ctPath), err);
+    Expect(loaded, "load CT table");
+    if (!loaded) { Log("  error: %s", err.c_str()); fclose(g_log); return 2; }
+    Log("  entries=%zu values=%d scripts=%d hint=%s", a.table.entries.size(), a.table.valueCount, a.table.scriptCount, a.table.processHint.c_str());
+    Expect(a.table.processHint == exeName, "process name guessed from the table");
+
+    unsigned long pid = 0;
+    for (int i = 0; i < 100 && !pid; i++) { pid = FindProcessByName(exeName); if (!pid) Sleep(100); }
+    Expect(pid != 0, "find the game process");
+    if (!pid) { fclose(g_log); return 2; }
+    if (!a.proc.Attached()) Expect(a.AttachPid(pid, err), "attach to the game");
+    else Expect(a.proc.Pid() == pid, "auto attach to the game");
+    Log("  pid=%lu x64=%d", pid, a.proc.Is64() ? 1 : 0);
+
+    Ticks(a, 3);
+    for (size_t i = 0; i < a.table.entries.size(); i++) {
+        const CtEntry& e = a.table.entries[i];
+        if (!e.IsValue()) continue;
+        const EntryRuntime& r = a.rt[i];
+        Log("  [%s] addr=%llX resolved=%d value=%s %s", e.description.c_str(), (unsigned long long)r.addr, r.resolved ? 1 : 0, r.current.c_str(), r.error.c_str());
+        Expect(r.resolved && !r.current.empty(), ("resolve and read: " + e.description).c_str());
+    }
+
+    // write once
+    int money = FindEntry(a, "Money");
+    Expect(money >= 0, "table has Money");
+    if (money >= 0) {
+        Expect(a.SetEntryValue((size_t)money, "999999"), "write Money = 999999");
+        Ticks(a, 2);
+        Expect(a.rt[(size_t)money].current == "999999", "read back Money");
+    }
+
+    // freeze: the game lowers Health every 200 ms
+    int health = FindEntry(a, "Health");
+    Expect(health >= 0, "table has Health");
+    if (health >= 0) {
+        Ticks(a, 6);
+        int before = atoi(a.rt[(size_t)health].current.c_str());
+        a.table.entries[(size_t)health].value = "100";
+        a.ToggleEntry((size_t)health);
+        Expect(a.table.entries[(size_t)health].active, "freeze Health on");
+        Ticks(a, 25);
+        int frozen = atoi(a.rt[(size_t)health].current.c_str());
+        Log("  health before=%d frozen=%d", before, frozen);
+        Expect(frozen >= 99 && frozen <= 100, "Health stays at 100 while frozen");
+        a.ToggleEntry((size_t)health);
+        Ticks(a, 8);
+        int after = atoi(a.rt[(size_t)health].current.c_str());
+        Log("  health after unfreeze=%d", after);
+        Expect(after < 99, "Health drops again after unfreeze");
+    }
+
+    // pointer chain
+    int run = FindEntry(a, "Run speed");
+    Expect(run >= 0, "table has Run speed (pointer)");
+    if (run >= 0) {
+        Expect(a.SetEntryValue((size_t)run, "5.5"), "write Run speed = 5.5 through the pointer");
+        Ticks(a, 2);
+        Expect(fabs(atof(a.rt[(size_t)run].current.c_str()) - 5.5) < 0.001, "read back Run speed");
+    }
+
+    // scripts must be reported, never executed
+    int script = FindEntry(a, "God mode (script)");
+    if (script >= 0) {
+        a.ToggleEntry((size_t)script);
+        Expect(!a.table.entries[(size_t)script].active, "script entries stay off (not supported yet)");
+    }
+
+    // scanner: find Money by value, then narrow it
+    if (money >= 0) {
+        uint64_t want = a.rt[(size_t)money].addr;
+        a.scanner.FirstScan(&a.proc, ScanType::Int32, "999999");
+        a.scanner.Wait();
+        size_t n1 = a.scanner.Count();
+        bool found = false;
+        for (uint64_t x : a.scanner.Results(Scanner::kMaxResults)) found |= x == want;
+        Log("  first scan results=%zu", n1);
+        Expect(found, "scanner finds Money (first scan)");
+        a.SetEntryValue((size_t)money, "123457");
+        Ticks(a, 2);
+        a.scanner.NextScan(NextMode::Exact, "123457");
+        a.scanner.Wait();
+        size_t n2 = a.scanner.Count();
+        found = false;
+        for (uint64_t x : a.scanner.Results(Scanner::kMaxResults)) found |= x == want;
+        Log("  next scan results=%zu", n2);
+        Expect(found && n2 <= n1, "scanner narrows to Money (next scan)");
+        a.scanner.NextScan(NextMode::Unchanged, "");
+        a.scanner.Wait();
+        Expect(a.scanner.Count() >= 1, "scanner unchanged mode");
+        // float scan with rounding
+        a.scanner.Reset();
+        a.scanner.FirstScan(&a.proc, ScanType::Float, "5.5");
+        a.scanner.Wait();
+        Expect(a.scanner.Count() >= 1, "float scan finds 5.5");
+        // the money we wrote proves the game saw it
+        a.SetEntryValue((size_t)money, "999999");
+        Ticks(a, 3);
+    }
+
+    Log("%s: %d failure(s)", g_fails ? "FAILED" : "ALL PASSED", g_fails);
+    fclose(g_log);
+    return g_fails ? 1 : 0;
+}
