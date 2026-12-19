@@ -835,12 +835,12 @@ static int RunScreenshots(const std::wstring& dir, const std::wstring& ct) {
     g_app.settings.arabic = true;
     g_app.settings.theme = 0;
     // games: library and the exe list of a folder (the CT's folder holds TestGame.exe)
-    std::string dir = DirName(ToUtf8(ct));
-    g_app.settings.library = {{dir + "\\TestGame.exe", ToUtf8(ct)}, {dir + "\\unit_tests.exe", ""}};
+    std::string gdir = DirName(ToUtf8(ct));
+    g_app.settings.library = {{gdir + "\\TestGame.exe", ToUtf8(ct)}, {gdir + "\\unit_tests.exe", ""}};
     g_app.screen = Screen::Games;
     shot(L"8-games", Mode::Panel);
-    g_app.folderPicked = dir;
-    g_app.folderExes = GameExeCandidates(PlatformListFiles(dir, ".exe", 2));
+    g_app.folderPicked = gdir;
+    g_app.folderExes = GameExeCandidates(PlatformListFiles(gdir, ".exe", 2));
     g_app.showFolderPick = true;
     shot(L"8b-folder-exes", Mode::Panel);
     g_app.showFolderPick = false;
