@@ -49,6 +49,9 @@ std::string PlatformProcessPath(unsigned long) { return ""; }
 unsigned long long PlatformExeIcon(const std::string&) { return 0; }
 bool PlatformLaunchExited(unsigned long, unsigned long&) { return false; }
 void PlatformLog(const std::string&) {}
+std::string PlatformDiagnostics() { return "os=preview\r\n"; }
+std::vector<std::string> PlatformReportDirs() { return {"C:\\Games\\CT.ENGINE", "D:"}; }
+void PlatformInputStats(int& a, int& b, int& c, int& d) { a = 0; b = 3; c = 0; d = 0; }
 bool PlatformListDir(const std::string& dir, std::vector<BrowserItem>& out) {
     out = {{"Hollow Knight", dir + "\\Hollow Knight", "", true, 0}, {"Portable", dir + "\\Portable", "", true, 0},
            {"TestGame.exe", dir + "\\TestGame.exe", "", false, 210000}, {"setup.exe", dir + "\\setup.exe", "", false, 3500000}, {"notes.txt", dir + "\\notes.txt", "", false, 100}};
@@ -385,6 +388,19 @@ int main(int argc, char** argv) {
     frames(false, "5-settings");
     for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) if (strstr(w->Name, "##set")) w->Scroll.y = w->ScrollMax.y, w->ScrollTarget.y = 100000;
     frames(false, "5b-settings-lower");
+    {   // a scripts-only table, like the DMC one, and the analysis window
+        CtTable keep = app.table;
+        std::vector<EntryRuntime> keepRt = app.rt;
+        std::string e2;
+        app.LoadCtText("<CheatTable><CheatEntries><CheatEntry><ID>0</ID><Description>\"Unlimited Mission Timer\"</Description><VariableType>Auto Assembler Script</VariableType><AssemblerScript>[ENABLE]\naobscanmodule(INJECT,Game.exe,F3 0F 11 40 10)\n[DISABLE]\n</AssemblerScript></CheatEntry></CheatEntries></CheatTable>",
+                       "D:\\Games\\DMC\\DMC-DevilMayCry.CT", e2);
+        app.screen = Screen::Cheats;
+        frames(false, "10-scripts-only");
+        app.RunReport();
+        frames(false, "11-analysis");
+        app.showReport = false;
+        app.table = keep; app.rt = keepRt;
+    }
     app.settings.arabic = false;
     app.settings.theme = 1;
     app.screen = Screen::Cheats;

@@ -161,12 +161,15 @@ void App::Tick() {
             }
             if (!replaced) {
                 launchExitReported = true;
+                lastLaunchExited = true;
+                lastLaunchExit = code;
                 char b[96];
                 snprintf(b, sizeof(b), "launched game closed by itself, exit code %lu (0x%lX)", code, code);
                 PlatformLog(b);
                 Toast(settings.arabic ? "اللعبة انسدت بعد التشغيل. شغّلها من GameHub أو Winlator واختارها من البرامج الشغالة"
                                       : "The game closed right after starting. Start it from GameHub or Winlator, then pick it from running programs");
                 toastUntil = PlatformTime() + 9.0;
+                RunReport(false);  // keep a CT error file with the details
             }
         }
         if (!proc.Attached() && !launchDir.empty() && now - lastAutoAttach_ > 1.0) {
@@ -547,11 +550,12 @@ void App::GoTo(Screen s) {
 }
 
 bool App::CanGoBack() const {
-    return browserOpen || showFolderPick || showProcessPicker || editIndex >= 0 || captureTarget != -2 || !history.empty();
+    return showReport || browserOpen || showFolderPick || showProcessPicker || editIndex >= 0 || captureTarget != -2 || !history.empty();
 }
 
 void App::GoBack() {
     if (captureTarget != -2) { captureTarget = -2; return; }
+    if (showReport) { showReport = false; return; }
     if (browserOpen) {  // inside the browser, back goes up one folder first
         if (!browserDir.empty()) BrowserUp();
         else browserOpen = false;
@@ -564,4 +568,135 @@ void App::GoBack() {
         screen = history.back();
         history.pop_back();
     }
+}
+
+// ---- problem analysis -----------------------------------------------------------------------
+static std::string ScriptCommands(const std::string& script) {
+    // which Auto Assembler features a script uses (tells what CT.ENGINE must support to run it)
+    static const char* kCmds[] = {"aobscanmodule", "aobscanregion", "aobscan", "alloc", "dealloc", "label", "registersymbol", "unregistersymbol",
+                                  "globalalloc", "createthread", "loadlibrary", "readmem", "{$lua}", "{$asm}", "assert", "define", "db ", "dw ", "dd ", "dq ",
+                                  "nop", "jmp", "call", "mov", "movss", "fld", "fstp"};
+    std::string low = LowerAsciiCopy(script), out;
+    for (const char* c : kCmds)
+        if (low.find(c) != std::string::npos) out += std::string(out.empty() ? "" : ", ") + c;
+    return out;
+}
+
+std::vector<std::string> App::Diagnose() {
+    std::vector<std::string> f;
+    bool ar = settings.arabic;
+    if (lastLaunchExited) {
+        char b[200];
+        snprintf(b, sizeof(b),
+                 ar ? "اللعبة انسدت لحالها بعد ما شغّلها البرنامج (رمز %lu). شغّلها من GameHub أو Winlator واختارها من البرامج الشغالة"
+                    : "The game closed by itself after CT.ENGINE started it (code %lu). Start it from GameHub/Winlator and pick it from running programs",
+                 lastLaunchExit);
+        f.push_back(b);
+    }
+    if (!proc.Attached())
+        f.push_back(ar ? "البرنامج مو متصل بأي لعبة. شغّل اللعبة واضغط اختيار" : "Not attached to any game. Start the game and press Choose");
+    if (!tableLoaded)
+        f.push_back(ar ? "ماكو ملف CT محمّل" : "No CT file loaded");
+    else if (table.valueCount == 0 && table.scriptCount > 0)
+        f.push_back(ar ? "كل تفعيلات ملف CT سكربتات Auto Assembler، والبرنامج ما يدعمها بعد. لهذا ماكو شي يتفعل"
+                       : "Every cheat in this CT is an Auto Assembler script, which CT.ENGINE does not run yet. That is why nothing turns on");
+    else if (table.scriptCount > 0) {
+        char b[160];
+        snprintf(b, sizeof(b), ar ? "%d من التفعيلات سكربتات Auto Assembler وما تشتغل بعد. الباقي (%d) يشتغل" : "%d cheats are Auto Assembler scripts (not supported yet); the other %d work",
+                 table.scriptCount, table.valueCount);
+        f.push_back(b);
+    }
+    if (proc.Attached() && tableLoaded) {
+        int bad = 0;
+        std::string first;
+        for (size_t i = 0; i < table.entries.size() && i < rt.size(); i++)
+            if (table.entries[i].IsValue() && !rt[i].resolved) {
+                if (!bad) first = table.entries[i].description + ": " + rt[i].error;
+                bad++;
+            }
+        if (bad) {
+            char b[300];
+            snprintf(b, sizeof(b), ar ? "%d عنوان ما انحسب (مثال: %s). يمكن الجدول لنسخة ثانية من اللعبة" : "%d addresses could not be resolved (e.g. %s). The table may be for another game version", bad,
+                     first.c_str());
+            f.push_back(b);
+        }
+        if (!table.processHint.empty() && LowerAsciiCopy(table.processHint) != LowerAsciiCopy(proc.Exe())) {
+            f.push_back(std::string(ar ? "ملف CT مكتوب للعبة " : "The CT is written for ") + table.processHint + (ar ? " بس البرنامج متصل ويه " : " but CT.ENGINE is attached to ") + proc.Exe());
+        }
+    }
+    int msg = 0, poll = 0, taps = 0, minis = 0;
+    PlatformInputStats(msg, poll, taps, minis);
+    if (msg == 0 && poll == 0)
+        f.push_back(ar ? "ما وصل أي ضغط للدائرة لحد الآن (اللعبة ماسكة اللمس). استخدم زر الاختصار" : "No press has reached the bubble so far (the game holds input). Use the shortcut key");
+    if (f.empty()) f.push_back(ar ? "ما لكيت مشكلة واضحة. أرسل ملف CT error حتى نشوف التفاصيل" : "No obvious problem found. Send the CT error file for details");
+    return f;
+}
+
+std::string App::BuildReport() {
+    std::string r;
+    char b[512];
+    r += "CT.ENGINE - CT error report\r\n";
+    r += "===========================\r\n";
+    r += std::string("version ") + CT_VERSION + "\r\n\r\n";
+    r += "[findings]\r\n";
+    bool ar = settings.arabic;
+    settings.arabic = false;  // the analysis in English for the developer
+    for (auto& x : Diagnose()) r += "- " + x + "\r\n";
+    settings.arabic = ar;
+    for (auto& x : Diagnose()) r += "- " + x + "\r\n";
+    r += "\r\n[system]\r\n" + PlatformDiagnostics() + "\r\n";
+
+    r += "[game]\r\n";
+    snprintf(b, sizeof(b), "attached=%d exe=%s pid=%lu x64=%d alive=%d\r\n", proc.Attached() ? 1 : 0, proc.Exe().c_str(), proc.Pid(), proc.Is64() ? 1 : 0, proc.Alive() ? 1 : 0);
+    r += b;
+    snprintf(b, sizeof(b), "launched=%s pid=%lu exited=%d exit_code=%lu (0x%lX)\r\n", currentGamePath.c_str(), launchedPid, lastLaunchExited ? 1 : 0, lastLaunchExit, lastLaunchExit);
+    r += b;
+    r += "\r\n[ct table]\r\n";
+    snprintf(b, sizeof(b), "loaded=%d file=%s\r\nprocess_hint=%s values=%d scripts=%d entries=%zu\r\n", tableLoaded ? 1 : 0, table.path.c_str(), table.processHint.c_str(),
+             table.valueCount, table.scriptCount, table.entries.size());
+    r += b;
+    for (size_t i = 0; i < table.entries.size() && i < 200; i++) {
+        const CtEntry& e = table.entries[i];
+        std::string offs;
+        for (auto& o : e.offsets) offs += o + " ";
+        snprintf(b, sizeof(b), "#%zu id=%d depth=%d type=%s desc=\"%s\" addr=\"%s\" offsets=[%s]", i, e.id, e.depth, e.typeText.empty() ? VarTypeName(e.type) : e.typeText.c_str(),
+                 e.description.c_str(), e.address.c_str(), offs.c_str());
+        r += b;
+        if (e.IsValue() && i < rt.size()) {
+            snprintf(b, sizeof(b), " resolved=%d at=%llX value=%s err=%s active=%d set=%s", rt[i].resolved ? 1 : 0, (unsigned long long)rt[i].addr, rt[i].current.c_str(), rt[i].error.c_str(),
+                     e.active ? 1 : 0, e.value.c_str());
+            r += b;
+        }
+        r += "\r\n";
+        if (e.type == VarType::Script) {
+            r += "   uses: " + ScriptCommands(e.script) + "\r\n";
+            std::string sc = e.script.substr(0, 3000);
+            r += "   ----- script -----\r\n" + sc + (e.script.size() > 3000 ? "\r\n   ...(cut)" : "") + "\r\n   ------------------\r\n";
+        }
+    }
+    r += "\r\n[running programs]\r\n";
+    int n = 0;
+    for (auto& p : ListProcesses()) {
+        if (n++ > 80) break;
+        snprintf(b, sizeof(b), "%6lu  %s  %s\r\n", p.pid, p.exe.c_str(), PlatformProcessPath(p.pid).c_str());
+        r += b;
+    }
+    r += "\r\n[library]\r\n";
+    for (auto& g : settings.library) r += g.path + "  |  " + g.ct + "\r\n";
+    return r;
+}
+
+void App::RunReport() { RunReport(true); }
+
+void App::RunReport(bool show) {
+    std::string text = "\xEF\xBB\xBF" + BuildReport();  // UTF-8 mark so phones and Notepad show Arabic
+    reportFindings = Diagnose();
+    reportPath.clear();
+    for (auto& dir : PlatformReportDirs()) {
+        std::string path = dir + "\\CT error.txt";
+        if (PlatformWriteFile(path, text)) reportPath += (reportPath.empty() ? "" : "\n") + path;
+    }
+    if (!show) return;
+    showReport = true;
+    browserOpen = showFolderPick = showProcessPicker = false;
 }

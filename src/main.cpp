@@ -54,6 +54,22 @@ static DWORD g_dragStartTick = 0;
 static bool g_msgSawPress = false;   // the bubble got a real mouse message for this press
 static HWND g_gameWnd = nullptr;     // the window that had focus before the mini panel took it
 static HANDLE g_launchProc = nullptr;
+// what happened with input, for the CT error report
+static std::vector<std::string> g_events;
+static int g_statMsgPress = 0, g_statPollPress = 0, g_statPollTap = 0, g_statMini = 0;
+static void Event(const char* fmt, ...) {
+    char b[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(b, sizeof(b), fmt, ap);
+    va_end(ap);
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char line[300];
+    snprintf(line, sizeof(line), "%02d:%02d:%02d %s", t.wHour, t.wMinute, t.wSecond, b);
+    g_events.push_back(line);
+    if (g_events.size() > 80) g_events.erase(g_events.begin());
+}
 static unsigned long g_launchPid = 0;
 static POINT g_dragStart = {}, g_winStart = {};
 // logo pixels (decoded once, uploaded to whichever renderer runs)
@@ -288,6 +304,22 @@ bool PlatformLaunchExited(unsigned long pid, unsigned long& exitCode) {
 
 void Log(const char* fmt, ...);
 void PlatformLog(const std::string& line) { Log("%s", line.c_str()); }
+
+void PlatformInputStats(int& msgPresses, int& pollPresses, int& pollTaps, int& miniOpens) {
+    msgPresses = g_statMsgPress;
+    pollPresses = g_statPollPress;
+    pollTaps = g_statPollTap;
+    miniOpens = g_statMini;
+}
+
+std::vector<std::string> PlatformReportDirs() {
+    std::vector<std::string> dirs = {ToUtf8(ExeDir())};
+    if (RunningUnderWine() && GetFileAttributesW(L"D:\\") != INVALID_FILE_ATTRIBUTES) dirs.push_back("D:");  // Winlator: Android Downloads
+    wchar_t desk[MAX_PATH];
+    if (!RunningUnderWine() && SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0, desk))) dirs.push_back(ToUtf8(desk));
+    return dirs;
+}
+
 
 bool PlatformListDir(const std::string& dir, std::vector<BrowserItem>& out) {
     std::wstring d = ToWide(dir);
@@ -597,6 +629,8 @@ static void SetMode(Mode m) {
             SetActiveWindow(g_hwnd);
         }
         Log("mini panel %dx%d at %d,%d (focus %d)", w, h, x, y, focus ? 1 : 0);
+        g_statMini++;
+        Event("mini panel opened, foreground now %p (ours %p)", (void*)GetForegroundWindow(), (void*)g_hwnd);
     }
     g_app.settingsDirty = true;
 }
@@ -644,6 +678,7 @@ static void RebuildBindings() {
 }
 
 static void Trigger(const Binding& b) {
+    Event("shortcut %s -> %s", HotkeyName(b.vk, b.mods).c_str(), b.entry < 0 ? "panel" : "cheat");
     if (b.entry < 0) TogglePanel();
     else g_app.ToggleEntry((size_t)b.entry);
 }
@@ -678,6 +713,12 @@ static void PollBubbleTap() {
     bool inside = g_mode == Mode::Bubble && !g_bubbleHidden && GetWindowRect(g_hwnd, &r) && PtInRect(&r, c);
     if (down && !wasDown) {
         pressOnBubble = inside;
+        if (g_mode == Mode::Bubble) {
+            RECT br = {};
+            GetWindowRect(g_hwnd, &br);
+            Event("button down at %ld,%ld  bubble %ld,%ld-%ld,%ld  inside=%d", c.x, c.y, br.left, br.top, br.right, br.bottom, inside ? 1 : 0);
+            if (inside) g_statPollPress++;
+        }
         start = c;
         startTick = GetTickCount();
         g_msgSawPress = false;
@@ -688,6 +729,8 @@ static void PollBubbleTap() {
         bool tap = abs(c.x - start.x) <= tol && abs(c.y - start.y) <= tol && GetTickCount() - startTick < 800;
         if (tap && !g_msgSawPress && !g_drag && g_mode == Mode::Bubble) {
             Log("bubble tap seen by polling (the game holds the mouse)");
+            Event("tap on the bubble seen by polling");
+            g_statPollTap++;
             SetMode(Mode::Mini);
         }
     }
@@ -806,6 +849,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_drag = true;
                 g_msgSawPress = true;
                 g_dragStartTick = GetTickCount();
+                g_statMsgPress++;
+                Event("bubble got a mouse message (press)");
                 g_dragMoved = false;
                 GetCursorPos(&g_dragStart);
                 RECT r;
@@ -963,6 +1008,62 @@ static int RunScreenshots(const std::wstring& dir, const std::wstring& ct) {
     shot(L"7-bubble", Mode::Bubble);
     ShowWindow(g_hwnd, SW_HIDE);
     return fails ? 3 : 0;
+}
+
+static const char* ModeName(Mode m) { return m == Mode::Panel ? "panel" : m == Mode::Bubble ? "bubble" : m == Mode::Mini ? "mini" : "hidden"; }
+
+std::string PlatformDiagnostics() {
+    std::string r;
+    char b[512];
+    typedef const char*(__cdecl * WineVer)();
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    WineVer wv = nt ? (WineVer)GetProcAddress(nt, "wine_get_version") : nullptr;
+    snprintf(b, sizeof(b), "os=%s%s\r\n", wv ? "Wine " : "Windows", wv ? wv() : "");
+    r += b;
+    BOOL wow = FALSE;
+    IsWow64Process(GetCurrentProcess(), &wow);
+    snprintf(b, sizeof(b), "drawing=%s dpi=%.2f scale=%.2f mode=%s bubble_hidden=%d square_bubble=%d\r\n", RenderName(), g_dpi, g_app.scale, ModeName(g_mode), g_bubbleHidden ? 1 : 0,
+             g_app.squareBubble ? 1 : 0);
+    r += b;
+    RECT wa = WorkArea(), wr = {};
+    GetWindowRect(g_hwnd, &wr);
+    snprintf(b, sizeof(b), "screen=%dx%d work=%ld,%ld-%ld,%ld window=%ld,%ld-%ld,%ld\r\n", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), wa.left, wa.top, wa.right, wa.bottom,
+             wr.left, wr.top, wr.right, wr.bottom);
+    r += b;
+    HWND fg = GetForegroundWindow();
+    wchar_t title[128] = {0}, cls[64] = {0};
+    DWORD fpid = 0;
+    if (fg) { GetWindowTextW(fg, title, 128); GetClassNameW(fg, cls, 64); GetWindowThreadProcessId(fg, &fpid); }
+    RECT fr = {};
+    if (fg) GetWindowRect(fg, &fr);
+    snprintf(b, sizeof(b), "foreground=\"%s\" class=%s pid=%lu rect=%ld,%ld-%ld,%ld ours=%d\r\n", ToUtf8(title).c_str(), ToUtf8(cls).c_str(), fpid, fr.left, fr.top, fr.right, fr.bottom,
+             fg == g_hwnd ? 1 : 0);
+    r += b;
+    snprintf(b, sizeof(b), "settings: tray=%d(added %d) focus_mini=%d browser=%d renderer=%d topmost=%d bubble=%d opacity=%d\r\n", g_app.settings.showTray ? 1 : 0, g_trayAdded ? 1 : 0,
+             g_app.settings.focusMini ? 1 : 0, g_app.settings.builtinBrowser ? 1 : 0, g_app.settings.renderer, g_app.settings.panelTopmost ? 1 : 0, g_app.settings.bubbleSize,
+             g_app.settings.bubbleOpacity);
+    r += b;
+    snprintf(b, sizeof(b), "input: bubble_messages=%d bubble_polled_presses=%d polled_taps=%d mini_opened=%d\r\n", g_statMsgPress, g_statPollPress, g_statPollTap, g_statMini);
+    r += b;
+    r += "shortcuts:";
+    for (auto& k : g_bind) r += " " + HotkeyName(k.vk, k.mods) + (k.registered ? "(ok)" : g_registered ? "(watched)" : "(off: panel focused)");
+    r += "\r\n\r\n[events]\r\n";
+    for (auto& e : g_events) r += e + "\r\n";
+    r += "\r\n[log]\r\n";
+    std::string log;
+    if (g_logFile) fflush(g_logFile);
+    FILE* f = _wfopen(LogPath().c_str(), L"rb");
+    if (f) {
+        fseek(f, 0, SEEK_END);
+        long n = ftell(f);
+        long start = n > 12000 ? n - 12000 : 0;
+        fseek(f, start, SEEK_SET);
+        log.resize((size_t)(n - start));
+        if (!log.empty()) log.resize(fread(&log[0], 1, log.size(), f));
+        fclose(f);
+    }
+    for (char ch : log) r += ch == '\n' ? std::string("\r\n") : std::string(1, ch);
+    return r;
 }
 
 // ---- entry point ------------------------------------------------------------------------------

@@ -414,6 +414,22 @@ void DrawCheatList(float W, float y, float h) {
         Text(dl, A->fontRegular, 12.5f, ImVec2(o.x + (cw - s2.x) / 2, o.y + Sc(86)), kMuted, m2);
         ImGui::Dummy(ImVec2(cw, Sc(120)));
     }
+    if (A->tableLoaded && A->table.valueCount == 0 && A->table.scriptCount > 0) {
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        float h = Sc(112);
+        Card(dl, p, ImVec2(cw, h), 0xFFB020, 170);
+        Lane in{p.x + Sc(14), p.x + cw - Sc(14), rtl};
+        TextStart(dl, in, 0, p.y + Sc(10), A->fontBold, 14, 0xFFB020, A->Tr("هذا الملف كله سكربتات", "This file is scripts only"));
+        TextStart(dl, in, 0, p.y + Sc(34), A->fontRegular, 12, kText,
+                  A->Vis(Fit(A->settings.arabic ? "سكربتات Auto Assembler ما تشتغل بهذا الإصدار بعد" : "Auto Assembler scripts do not run in this version yet", A->fontRegular, 12, in.Width())));
+        TextStart(dl, in, 0, p.y + Sc(54), A->fontRegular, 12, kMuted,
+                  A->Vis(Fit(A->settings.arabic ? "استخدم بحث الذاكرة، أو ملف CT بيه عناوين" : "Use the memory scanner, or a CT file with addresses", A->fontRegular, 12, in.Width())));
+        float bw = (in.Width() - Sc(8)) / 2;
+        if (Button("##toscan", ImVec2(in.Start(0, bw), p.y + Sc(76)), ImVec2(bw, Sc(28)), A->Tr("بحث الذاكرة", "Memory scanner"))) A->GoTo(Screen::Scanner);
+        if (Button("##toreport", ImVec2(in.Start(bw + Sc(8), bw), p.y + Sc(76)), ImVec2(bw, Sc(28)), A->Tr("فحص المشاكل", "Problem check"), 1)) A->RunReport();
+        ImGui::SetCursorScreenPos(p);
+        ImGui::Dummy(ImVec2(cw, h + Sc(10)));
+    }
     for (size_t i = 0; A->tableLoaded && i < A->table.entries.size(); i++) {
         CtEntry& e = A->table.entries[i];
         ImVec2 p = ImGui::GetCursorScreenPos();
@@ -835,6 +851,68 @@ void DrawBrowser(float W, float H) {
     }
 }
 
+// ---- problem analysis window --------------------------------------------------------
+void DrawReport(float W, float H) {
+    ImDrawList* fg = ImGui::GetWindowDrawList();
+    bool rtl = A->Rtl();
+    fg->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(4, 5, 10, 215), Sc(22));
+    ImVec2 p(Sc(14), Sc(70)), sz(W - Sc(28), H - Sc(84));
+    fg->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(kBg), Sc(18));
+    fg->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(Accent(), 120), Sc(18), 0, Sc(1));
+    Lane in{p.x + Sc(14), p.x + sz.x - Sc(14), rtl};
+    TextStart(fg, in, 0, p.y + Sc(14), A->fontBold, 16, kText, A->Tr("نتيجة الفحص", "Analysis"));
+    if (IconButton("##rclose", ImVec2(in.End(0, Sc(34)), p.y + Sc(8)), Sc(34), IconX)) { A->showReport = false; return; }
+    ImGui::SetCursorScreenPos(ImVec2(in.l, p.y + Sc(54)));
+    ImGui::BeginChild("##rlist", ImVec2(in.Width() + Sc(6), sz.y - Sc(64)), 0, ImGuiWindowFlags_NoBackground);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float cw = ImGui::GetContentRegionAvail().x;
+    // each finding wrapped by words into lines that fit
+    for (size_t i = 0; i < A->reportFindings.size(); i++) {
+        std::vector<std::string> lines;
+        std::string cur, word;
+        const std::string& t = A->reportFindings[i];
+        float maxw = cw - Sc(40);
+        auto push = [&]() { if (!cur.empty()) lines.push_back(cur); cur.clear(); };
+        for (size_t k = 0; k <= t.size(); k++) {
+            if (k == t.size() || t[k] == ' ') {
+                std::string trial = cur.empty() ? word : cur + " " + word;
+                if (!cur.empty() && TextSize(A->fontRegular, Sc(13), A->Vis(trial)).x > maxw) { push(); cur = word; }
+                else cur = trial;
+                word.clear();
+            } else word += t[k];
+        }
+        push();
+        ImVec2 rp = ImGui::GetCursorScreenPos();
+        float rh = Sc(18) + lines.size() * Sc(20);
+        Card(dl, rp, ImVec2(cw, rh), i == 0 ? 0xFFB020 : kBorder, i == 0 ? 160 : 255);
+        Lane rl{rp.x + Sc(12), rp.x + cw - Sc(12), rtl};
+        dl->AddCircleFilled(ImVec2(rl.Start(0, Sc(8)) + Sc(4), rp.y + Sc(19)), Sc(4), i == 0 ? Hex(0xFFB020) : Hex(kMuted));
+        for (size_t k = 0; k < lines.size(); k++) TextStart(dl, rl, Sc(16), rp.y + Sc(10) + k * Sc(20), A->fontRegular, 13, kText, A->Vis(lines[k]));
+        ImGui::Dummy(ImVec2(cw, rh + Sc(8)));
+    }
+    ImVec2 o = ImGui::GetCursorScreenPos();
+    if (!A->reportPath.empty()) {
+        TextStart(dl, Lane{o.x, o.x + cw, rtl}, 0, o.y + Sc(6), A->fontBold, 13, kGreen, A->Tr("انحفظ ملف CT error هنا:", "CT error saved to:"));
+        float yy = o.y + Sc(28);
+        size_t st = 0;
+        while (st <= A->reportPath.size()) {
+            size_t nl = A->reportPath.find('\n', st);
+            std::string line = A->reportPath.substr(st, nl == std::string::npos ? std::string::npos : nl - st);
+            Text(dl, A->fontRegular, 12, ImVec2(rtl ? o.x + cw - TextSize(A->fontRegular, Sc(12), line.c_str()).x : o.x, yy), kText, line.c_str());
+            yy += Sc(20);
+            if (nl == std::string::npos) break;
+            st = nl + 1;
+        }
+        TextStart(dl, Lane{o.x, o.x + cw, rtl}, 0, yy + Sc(6), A->fontRegular, 12, kMuted,
+                  A->Vis(Fit(A->settings.arabic ? "داخل Winlator تلكاه بمجلد التنزيلات بالجهاز" : "In Winlator it is in the phone's Downloads folder", A->fontRegular, 12, cw)));
+        ImGui::Dummy(ImVec2(cw, yy - o.y + Sc(30)));
+    } else {
+        TextStart(dl, Lane{o.x, o.x + cw, rtl}, 0, o.y + Sc(6), A->fontBold, 13, kRed, A->Tr("ما انحفظ الملف", "Could not save the file"));
+        ImGui::Dummy(ImVec2(cw, Sc(30)));
+    }
+    ImGui::EndChild();
+}
+
 // ---- settings ----------------------------------------------------------------
 bool SettingToggleRow(ImDrawList* dl, const Lane& in, float y, const char* id, const char* label, bool* v) {
     TextStart(dl, in, 0, y + Sc(11), A->fontBold, 14, kText, label);
@@ -955,8 +1033,18 @@ void DrawSettingsScreen(float W, float H) {
             }
         }
         TextStart(dl, in, 0, y + Sc(88), A->fontRegular, 11.5f, kMuted,
-                  A->Vis(Fit(s.arabic ? "إذا ما تطلع النافذة بـ Winlator اختار OpenGL" : "If the window stays blank in Winlator, pick OpenGL",
+                  A->Vis(Fit(s.arabic ? "إذا النافذة ما تطلع داخل Winlator اختار OpenGL" : "If the window stays blank in Winlator, pick OpenGL",
                              A->fontRegular, 11.5f, in.Width())));
+        y += h + Sc(12);
+    }
+    // problem check
+    {
+        float h = Sc(96);
+        Lane in = section(h);
+        TextStart(dl, in, 0, y + Sc(13), A->fontBold, 15, kText, A->Tr("فحص المشاكل", "Problem check"));
+        TextStart(dl, in, 0, y + Sc(38), A->fontRegular, 11.5f, kMuted,
+                  A->Vis(Fit(s.arabic ? "يحلل السبب ويحفظ ملف CT error ترسله للمطور" : "Finds the cause and saves a CT error file to send", A->fontRegular, 11.5f, in.Width())));
+        if (Button("##report", ImVec2(in.l, y + Sc(58)), ImVec2(in.Width(), Sc(30)), A->Tr("حلّل وسوّي ملف CT error", "Analyse and save CT error"))) A->RunReport();
         y += h + Sc(12);
     }
     // updates
@@ -1201,7 +1289,7 @@ void UiDrawPanel(App& a) {
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), Hex(kBg), Sc(22));
     dl->AddRect(ImVec2(0.5f, 0.5f), ImVec2(W - 0.5f, H - 0.5f), Hex(Accent(), 70), Sc(22), 0, Sc(1));
     DrawHeader(W);
-    bool modal = a.showProcessPicker || a.editIndex >= 0 || a.showFolderPick || a.browserOpen;
+    bool modal = a.showProcessPicker || a.editIndex >= 0 || a.showFolderPick || a.browserOpen || a.showReport;
     if (modal) ImGui::BeginDisabled();
     switch (a.screen) {
         case Screen::Cheats: DrawCheatsScreen(W, H); break;
@@ -1217,7 +1305,8 @@ void UiDrawPanel(App& a) {
         ImGui::SetNextWindowSize(ImVec2(W, H));
         // its own window on top: it receives every click, so nothing behind it can be pressed
         ImGui::Begin("##overlay", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings);
-        if (a.browserOpen) DrawBrowser(W, H);
+        if (a.showReport) DrawReport(W, H);
+        else if (a.browserOpen) DrawBrowser(W, H);
         else if (a.showFolderPick) DrawFolderPick(W, H);
         else if (a.showProcessPicker) DrawProcessPicker(W, H);
         else DrawEditPopup(W, H);
@@ -1332,7 +1421,10 @@ void UiDrawMini(App& a) {
     if (!a.tableLoaded || MiniRows(a, nullptr) == 0) {
         const char* m = a.Tr("ماكو تفعيلات. افتح اللوحة واستدعِ ملف CT", "No cheats. Open the panel and load a CT file");
         ImVec2 o = ImGui::GetCursorScreenPos();
-        std::string f = Fit(a.settings.arabic ? "ماكو تفعيلات. افتح اللوحة واستدعِ ملف CT" : "No cheats. Open the panel and load a CT file", a.fontRegular, 12.5f, cw - Sc(10));
+        bool scriptsOnly = a.tableLoaded && a.table.scriptCount > 0;
+        std::string f = Fit(scriptsOnly ? (a.settings.arabic ? "ملف CT كله سكربتات وما تشتغل بعد" : "This CT is scripts only (not supported yet)")
+                                        : (a.settings.arabic ? "ماكو تفعيلات. افتح اللوحة واستدعِ ملف CT" : "No cheats. Open the panel and load a CT file"),
+                            a.fontRegular, 12.5f, cw - Sc(10));
         (void)m;
         const char* fv = a.Vis(f);
         float tw = TextSize(a.fontRegular, Sc(12.5f), fv).x;

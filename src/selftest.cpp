@@ -144,6 +144,12 @@ int RunSelfTest(App& a, const std::wstring& ctPath, const std::string& exeName, 
         Ticks(a, 3);
     }
 
+    // the "CT error" report is written and holds the main sections
+    a.RunReport(false);
+    std::string rep;
+    bool wrote = PlatformReadFile(DirName(ToUtf8(ExeDir() + L"\\x")) + "\\CT error.txt", rep);
+    Expect(wrote && rep.find("[findings]") != std::string::npos && rep.find("[ct table]") != std::string::npos && rep.find("[running programs]") != std::string::npos,
+           "CT error report written with findings, table and programs");
     Log("%s: %d failure(s)", g_fails ? "FAILED" : "ALL PASSED", g_fails);
     fclose(g_log);
     return g_fails ? 1 : 0;

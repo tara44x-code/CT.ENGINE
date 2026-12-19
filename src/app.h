@@ -68,6 +68,11 @@ struct App {
 
     std::vector<Screen> history;  // for the back button
 
+    // problem analysis ("CT error" report)
+    bool showReport = false;
+    std::vector<std::string> reportFindings;
+    std::string reportPath;
+
     int captureTarget = -2;  // waiting for a key press: -1 = open/close key, >= 0 = that cheat, -2 = nothing
     const char* rendererName = "";
 
@@ -116,6 +121,10 @@ struct App {
     void BrowserChoose(const BrowserItem& it);
     void BrowserChooseHere();                   // folder mode: this folder / save mode: save here
     // navigation
+    std::vector<std::string> Diagnose();          // plain-language findings, most important first
+    std::string BuildReport();                    // the full "CT error" text
+    void RunReport();                             // writes the files and opens the findings window
+    void RunReport(bool show);
     void GoTo(Screen s);
     bool CanGoBack() const;
     void GoBack();  // library, profile or a .CT file next to the game                               // turns everything off and writes the original values back
@@ -128,6 +137,8 @@ struct App {
     const char* Tr(const char* ar, const char* en);    // picks language, returns display text
     const char* Vis(const std::string& logical);      // display text for any string
     bool Rtl() const { return settings.arabic; }
+    unsigned long lastLaunchExit = 0;  // exit code of a launched game that closed itself
+    bool lastLaunchExited = false;
 
 private:
     std::unordered_map<std::string, std::string> visCache_;
@@ -159,7 +170,10 @@ std::vector<std::string> PlatformListFiles(const std::string& dir, const char* e
 bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string& err);  // starts in the exe's own folder
 std::string PlatformProcessPath(unsigned long pid);
 bool PlatformLaunchExited(unsigned long pid, unsigned long& exitCode);  // only for games started with PlatformLaunch
-void PlatformLog(const std::string& line);                                // full exe path of a process
+void PlatformLog(const std::string& line);
+std::string PlatformDiagnostics();                 // system, window, drawing, shortcuts, input events, log tail
+std::vector<std::string> PlatformReportDirs();     // where to save "CT error.txt"
+void PlatformInputStats(int& msgPresses, int& pollPresses, int& pollTaps, int& miniOpens);                                // full exe path of a process
 unsigned long long PlatformExeIcon(const std::string& exe);                         // ImTextureID, 0 if none
 bool PlatformListDir(const std::string& dir, std::vector<BrowserItem>& out);       // folders and files, unsorted
 std::vector<BrowserItem> PlatformDrives();                                          // C:\, D:\ ... with labels in name

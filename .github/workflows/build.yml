@@ -98,6 +98,7 @@ jobs:
         run: |
           New-Item -ItemType Directory pub | Out-Null
           Copy-Item shots\*.png, shots\CT.ENGINE.log, selftest.log, launchtest.log pub\
+          Copy-Item "build\bin\CT error.txt" "pub\CT error (example).txt" -ErrorAction SilentlyContinue
           New-Item -ItemType Directory pub\opengl | Out-Null
           Copy-Item shots-gl\*.png, shots-gl\CT.ENGINE.log pub\opengl\
           Set-Location pub
