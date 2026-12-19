@@ -3,6 +3,8 @@
 
 #include "winutil.h"
 
+#include <cstdio>
+
 static std::wstring IniPath() { return ExeDir() + L"\\CT.ENGINE.ini"; }
 
 static int GetInt(const wchar_t* key, int def) {
@@ -31,6 +33,12 @@ void Settings::Load() {
     notify = GetInt(L"notify", 1) != 0;
     panelTopmost = GetInt(L"panel_topmost", 1) != 0;
     arabic = GetInt(L"arabic", 1) != 0;
+    showTray = GetInt(L"show_tray", RunningUnderWine() ? 0 : 1) != 0;
+    renderer = GetInt(L"renderer", 0);
+    if (renderer < 0 || renderer > 2) renderer = 0;
+    toggleVk = GetInt(L"toggle_vk", 0x2D);
+    toggleMods = GetInt(L"toggle_mods", 0) & 7;
+    if (toggleVk <= 0 || toggleVk > 0xFE) { toggleVk = 0x2D; toggleMods = 0; }
     panelX = GetInt(L"panel_x", -1);
     panelY = GetInt(L"panel_y", -1);
     bubbleX = GetInt(L"bubble_x", -1);
@@ -48,6 +56,10 @@ void Settings::Save() const {
     PutInt(L"notify", notify);
     PutInt(L"panel_topmost", panelTopmost);
     PutInt(L"arabic", arabic);
+    PutInt(L"show_tray", showTray);
+    PutInt(L"renderer", renderer);
+    PutInt(L"toggle_vk", toggleVk);
+    PutInt(L"toggle_mods", toggleMods);
     PutInt(L"panel_x", panelX);
     PutInt(L"panel_y", panelY);
     PutInt(L"bubble_x", bubbleX);
@@ -62,6 +74,31 @@ std::string Settings::ProfileFor(const std::string& exe) const {
 
 void Settings::SetProfile(const std::string& exe, const std::string& ctPath) const {
     if (!exe.empty()) PutStr(L"profiles", ToWide(LowerAscii(exe)).c_str(), ctPath);
+}
+
+static std::wstring KeyId(const std::string& ctName, const std::string& entryKey) {
+    std::wstring k = ToWide(LowerAscii(ctName) + "|" + entryKey);
+    for (auto& c : k)
+        if (c == L'=' || c == L'[' || c == L']' || c == L';') c = L'_';
+    return k;
+}
+
+bool Settings::LoadEntryKey(const std::string& ctName, const std::string& entryKey, int& vk, int& mods) const {
+    std::string v = GetStr(L"keys", KeyId(ctName, entryKey).c_str());
+    int m = 0, k = 0;
+    if (v.empty() || sscanf(v.c_str(), "%d:%d", &m, &k) != 2) return false;
+    mods = m & 7;
+    vk = k;
+    return true;
+}
+
+void Settings::SaveEntryKey(const std::string& ctName, const std::string& entryKey, int vk, int mods) const {
+    PutStr(L"keys", KeyId(ctName, entryKey).c_str(), std::to_string(mods) + ":" + std::to_string(vk));
+}
+
+bool RunningUnderWine() {
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    return nt && GetProcAddress(nt, "wine_get_version") != nullptr;
 }
 
 void ApplyStartWithWindows(bool on) {

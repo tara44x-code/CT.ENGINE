@@ -337,12 +337,26 @@ std::string EntrySub(size_t i) {
 void DrawCheatList(float W, float y, float h) {
     ImDrawList* pdl = ImGui::GetWindowDrawList();
     Lane head{Sc(20), W - Sc(20), A->Rtl()};
-    TextStart(pdl, head, 0, y, A->fontBold, 16, kText, A->Tr("التفعيلات", "Cheats"));
+    float tw0 = TextStart(pdl, head, 0, y, A->fontBold, 16, kText, A->Tr("التفعيلات", "Cheats"));
     char b[64];
-    snprintf(b, sizeof(b), A->settings.arabic ? "%d مفعّلة" : "%d active", A->ActiveCount());
-    const char* t = A->Vis(b);
-    float tw = TextSize(A->fontRegular, Sc(12.5f), t).x;
-    Text(pdl, A->fontRegular, 12.5f, ImVec2(head.End(0, tw), y + Sc(3)), kMuted, t);
+    snprintf(b, sizeof(b), A->settings.arabic ? "%d مفعّلة" : "%d on", A->ActiveCount());
+    TextStart(pdl, head, tw0 + Sc(8), y + Sc(3), A->fontRegular, 12.5f, kMuted, A->Vis(b));
+    {
+        float bw = Sc(74), bh = Sc(28), by = y - Sc(5);
+        bool any = A->tableLoaded && !A->table.entries.empty();
+        if (Button("##restore", ImVec2(head.End(0, bw), by), ImVec2(bw, bh), A->Tr("استرجاع", "Restore"), 1, any)) A->RestoreAll();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", A->Tr("إطفاء الكل وإرجاع القيم الأصلية", "Turn all off and put the original values back"));
+        if (Button("##export", ImVec2(head.End(bw + Sc(8), bw), by), ImVec2(bw, bh), A->Tr("تصدير", "Export"), 1, any)) {
+            std::string path, err;
+            std::string name = A->table.fileName.empty() ? "CT.ENGINE.CT" : A->table.fileName;
+            if (name.size() < 3 || (name.substr(name.size() - 3) != ".CT" && name.substr(name.size() - 3) != ".ct")) name += ".CT";
+            if (PlatformSaveCtDialog(name, path)) {
+                if (A->ExportCt(path, err)) A->Toast(std::string(A->settings.arabic ? "تم الحفظ: " : "Saved: ") + path.substr(path.find_last_of("\\/") + 1));
+                else A->Toast(err);
+            }
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", A->Tr("حفظ التفعيلات وقيمها وعناوين البحث كملف CT", "Save cheats, values and scanner addresses as a CT file"));
+    }
 
     ImGui::SetCursorScreenPos(ImVec2(Sc(20), y + Sc(30)));
     ImGui::BeginChild("##list", ImVec2(W - Sc(40), h - Sc(30)), 0, ImGuiWindowFlags_NoBackground);
@@ -381,14 +395,23 @@ void DrawCheatList(float W, float y, float h) {
         float tgW = Sc(52), tgH = Sc(30);
         if (Toggle("##tg", ImVec2(in.End(0, tgW), p.y + (rh - tgH) / 2), e.active, usable && A->proc.Attached())) A->ToggleEntry(i);
         float used = tgW + Sc(10);
-        if (e.hotkeyVk) {
-            std::string hk = HotkeyName(e.hotkeyVk);
+        if (usable) {
+            bool capturing = A->captureTarget == (int)i;
+            std::string hk = capturing ? std::string(A->Tr("اضغط زر…", "Press a key…")) : e.hotkeyVk ? HotkeyName(e.hotkeyVk, e.hotkeyMods) : std::string(A->Tr("+ اختصار", "+ key"));
             ImVec2 ts = TextSize(A->fontBold, Sc(11), hk.c_str());
-            float chW = ts.x + Sc(14), chH = Sc(22);
+            float chW = ts.x + Sc(14), chH = Sc(24);
             ImVec2 cpos(in.End(used, chW), p.y + (rh - chH) / 2);
-            dl->AddRectFilled(cpos, ImVec2(cpos.x + chW, cpos.y + chH), Hex(0x1A1E38), Sc(7));
-            dl->AddRect(cpos, ImVec2(cpos.x + chW, cpos.y + chH), Hex(0x2E3456), Sc(7), 0, Sc(1));
-            Text(dl, A->fontBold, 11, ImVec2(cpos.x + Sc(7), cpos.y + (chH - ts.y) / 2), 0xC9CEEA, hk.c_str());
+            if (Hit("##key", cpos, ImVec2(chW, chH))) A->captureTarget = capturing ? -2 : (int)i;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", A->Tr("اضغط لتغيير الاختصار", "Click to change the shortcut"));
+            unsigned acc = Accent();
+            if (capturing) {
+                float pulse = 0.55f + 0.45f * sinf((float)PlatformTime() * 6.0f);
+                dl->AddRectFilled(cpos, ImVec2(cpos.x + chW, cpos.y + chH), Hex(acc, (int)(70 + 120 * pulse)), Sc(7));
+            } else {
+                dl->AddRectFilled(cpos, ImVec2(cpos.x + chW, cpos.y + chH), Hex(0x1A1E38), Sc(7));
+            }
+            dl->AddRect(cpos, ImVec2(cpos.x + chW, cpos.y + chH), capturing ? Hex(acc) : Hex(0x2E3456), Sc(7), 0, Sc(1));
+            Text(dl, A->fontBold, 11, ImVec2(cpos.x + Sc(7), cpos.y + (chH - ts.y) / 2), capturing ? kText : e.hotkeyVk ? 0xC9CEEA : kMuted, hk.c_str());
             used += chW + Sc(10);
         }
         float maxw = in.Width() - used;
@@ -589,17 +612,21 @@ void DrawSettingsScreen(float W, float H) {
         ImGui::SetNextItemWidth(in.Width());
         if (ImGui::SliderInt("##bo", &s.bubbleOpacity, 30, 100, "%d%%")) A->settingsDirty = true;
         TextStart(dl, in, 0, y + Sc(188), A->fontBold, 14, kText, A->Tr("فتح وإغلاق اللوحة", "Open / close panel"));
-        const char* k = "Insert";
-        float kw = TextSize(A->fontBold, Sc(12), k).x + Sc(18);
-        ImVec2 kp(in.End(0, kw), y + Sc(184));
-        dl->AddRect(kp, ImVec2(kp.x + kw, kp.y + Sc(26)), Hex(Accent()), Sc(8), 0, Sc(1));
-        Text(dl, A->fontBold, 12, ImVec2(kp.x + Sc(9), kp.y + Sc(5)), Accent(), k);
+        bool capturing = A->captureTarget == -1;
+        std::string kn = capturing ? std::string(A->Tr("اضغط زر…", "Press a key…")) : HotkeyName(s.toggleVk, s.toggleMods);
+        float kw = TextSize(A->fontBold, Sc(12), kn.c_str()).x + Sc(18);
+        ImVec2 kp(in.End(0, kw), y + Sc(182));
+        if (Hit("##togglekey", kp, ImVec2(kw, Sc(30)))) A->captureTarget = capturing ? -2 : -1;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", A->Tr("اضغط لتغيير الزر", "Click to change the key"));
+        if (capturing) dl->AddRectFilled(kp, ImVec2(kp.x + kw, kp.y + Sc(30)), Hex(Accent(), 90), Sc(8));
+        dl->AddRect(kp, ImVec2(kp.x + kw, kp.y + Sc(30)), Hex(Accent()), Sc(8), 0, Sc(1));
+        Text(dl, A->fontBold, 12, ImVec2(kp.x + Sc(9), kp.y + Sc(7)), capturing ? kText : Accent(), kn.c_str());
         y += h + Sc(12);
     }
     // toggles
     {
         float rowH = Sc(46);
-        float h = rowH * 5 + Sc(12);
+        float h = rowH * 6 + Sc(12);
         Lane in = section(h);
         float yy = y + Sc(6);
         if (SettingToggleRow(dl, in, yy, "##au", A->Tr("تحديث تلقائي", "Check updates automatically"), &s.autoUpdate)) A->settingsDirty = true;
@@ -613,10 +640,37 @@ void DrawSettingsScreen(float W, float H) {
         yy += rowH;
         if (SettingToggleRow(dl, in, yy, "##tp", A->Tr("اللوحة فوق كل النوافذ", "Panel always on top"), &s.panelTopmost)) A->settingsDirty = true;
         yy += rowH;
+        if (SettingToggleRow(dl, in, yy, "##tray", A->Tr("أيقونة جنب الساعة (ويندوز)", "Icon next to the clock (Windows)"), &s.showTray)) A->settingsDirty = true;
+        yy += rowH;
         TextStart(dl, in, 0, yy + Sc(11), A->fontBold, 14, kText, A->Tr("اللغة", "Language"));
         float segW = Sc(78);
         if (Button("##en", ImVec2(in.End(0, segW), yy + Sc(6)), ImVec2(segW, Sc(32)), "English", s.arabic ? 1 : 0)) { s.arabic = false; A->settingsDirty = true; }
         if (Button("##ar", ImVec2(in.End(segW + Sc(8), segW), yy + Sc(6)), ImVec2(segW, Sc(32)), A->Vis("العربية"), s.arabic ? 0 : 1)) { s.arabic = true; A->settingsDirty = true; }
+        y += h + Sc(12);
+    }
+    // drawing engine
+    {
+        float h = Sc(124);
+        Lane in = section(h);
+        TextStart(dl, in, 0, y + Sc(12), A->fontBold, 13, kMuted, A->Tr("طريقة الرسم", "Drawing engine"));
+        std::string now = std::string(s.arabic ? "يشتغل الآن: " : "Now using: ") + A->rendererName;
+        const char* nv = A->Vis(now);
+        float nw = TextSize(A->fontRegular, Sc(12), nv).x;
+        Text(dl, A->fontRegular, 12, ImVec2(in.End(0, nw), y + Sc(13)), kMuted, nv);
+        const char* labels[3] = {A->Tr("تلقائي", "Auto"), "DirectX 11", "OpenGL"};
+        float seg = (in.Width() - Sc(16)) / 3;
+        for (int i = 0; i < 3; i++) {
+            char id[16];
+            snprintf(id, sizeof(id), "##rd%d", i);
+            if (Button(id, ImVec2(in.Start(i * (seg + Sc(8)), seg), y + Sc(40)), ImVec2(seg, Sc(34)), labels[i], s.renderer == i ? 0 : 1)) {
+                s.renderer = i;
+                A->settingsDirty = true;
+                A->Toast(s.arabic ? "يتطبق بعد إعادة تشغيل البرنامج" : "Applies after restarting CT.ENGINE");
+            }
+        }
+        TextStart(dl, in, 0, y + Sc(88), A->fontRegular, 11.5f, kMuted,
+                  A->Vis(Fit(s.arabic ? "إذا ما تطلع النافذة بـ Winlator اختار OpenGL" : "If the window stays blank in Winlator, pick OpenGL",
+                             A->fontRegular, 11.5f, in.Width())));
         y += h + Sc(12);
     }
     // updates
@@ -775,9 +829,11 @@ void DrawEditPopup(float W, float H) {
 }
 
 void DrawToast(float W, float H) {
-    if (A->toast.empty() || PlatformTime() > A->toastUntil) return;
+    bool capture = A->captureTarget != -2;
+    if (!capture && (A->toast.empty() || PlatformTime() > A->toastUntil)) return;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
-    const char* t = A->Vis(A->toast);
+    const char* t = capture ? A->Tr("اضغط الزر اللي تريده  ·  Esc إلغاء  ·  Backspace حذف", "Press the key you want  ·  Esc cancel  ·  Backspace remove")
+                            : A->Vis(A->toast);
     ImVec2 ts = TextSize(A->fontBold, Sc(13), t);
     float w = std::min(W - Sc(40), ts.x + Sc(48)), h = Sc(40);
     ImVec2 p((W - w) / 2, H - Sc(kNavH) - h - Sc(12));

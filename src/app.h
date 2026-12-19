@@ -40,6 +40,9 @@ struct App {
     int editIndex = -1;  // entry being edited
     char editBuf[64] = {0};
 
+    int captureTarget = -2;  // waiting for a key press: -1 = open/close key, >= 0 = that cheat, -2 = nothing
+    const char* rendererName = "";
+
     std::string toast;
     double toastUntil = 0;
 
@@ -66,6 +69,11 @@ struct App {
     bool SetEntryValue(size_t i, const std::string& text);
     void AddScanResult(uint64_t addr);
     int ActiveCount() const;
+    void SetEntryKey(size_t i, int vk, int mods);  // vk 0 clears
+    int RestoreAll();                               // turns everything off and writes the original values back
+    bool ExportCt(const std::string& path, std::string& err);
+    // called by the window code while captureTarget != -2. returns true when the key was used
+    bool OnKeyCaptured(int vk, int mods);
     void Toast(const std::string& text);
 
     // text helpers (cached Arabic shaping)
@@ -82,7 +90,9 @@ private:
 // ---- implemented by the platform layer (main.cpp) ----
 bool PlatformOpenCtDialog(std::string& path);
 bool PlatformReadFile(const std::string& path, std::string& out);
+bool PlatformSaveCtDialog(const std::string& suggestedName, std::string& path);
+bool PlatformWriteFile(const std::string& path, const std::string& data);
 void PlatformOpenUrl(const std::string& url);
 void PlatformNotify(const std::string& text);
 double PlatformTime();
-std::string HotkeyName(int vk);
+std::string HotkeyName(int vk, int mods);

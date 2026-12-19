@@ -131,6 +131,34 @@ static void TestCt() {
     CHECK(!ParseHexOffset("zz", o));
 }
 
+static void TestSaveRoundTrip() {
+    CtTable t;
+    std::string err;
+    CHECK(LoadCtFromString(kTable, t, err));
+    CtEntry extra;
+    extra.description = "Found <here> & \"there\"";
+    extra.type = VarType::Bytes4;
+    extra.address = "1A2B3C";
+    extra.value = "77";
+    extra.custom = true;
+    t.entries.push_back(extra);
+    std::string xml = SaveCtToString(t);
+    CtTable u;
+    CHECK(LoadCtFromString(xml, u, err));
+    CHECK(u.entries.size() == t.entries.size());
+    if (u.entries.size() != t.entries.size()) { printf("%s\n", xml.c_str()); return; }
+    for (size_t i = 0; i < t.entries.size(); i++) {
+        CHECK(u.entries[i].description == t.entries[i].description);
+        CHECK(u.entries[i].type == t.entries[i].type);
+        CHECK(u.entries[i].address == t.entries[i].address);
+        CHECK(u.entries[i].offsets == t.entries[i].offsets);
+        CHECK(u.entries[i].depth == t.entries[i].depth);
+        CHECK(u.entries[i].value == t.entries[i].value);
+    }
+    CHECK(u.entries[3].script.find("[ENABLE]") != std::string::npos);
+    CHECK(u.entries[5].id == 5);  // new ids continue after the table's
+}
+
 static void TestArabic() {
     CHECK(ArabicVisual("Hello 123") == "Hello 123");
     // "لا" -> lam-alef ligature isolated (U+FEFB)
@@ -147,6 +175,7 @@ int main(int argc, char** argv) {
     TestXml();
     TestCt();
     TestArabic();
+    TestSaveRoundTrip();
     // optional: dump visual strings for a rendering check
     if (argc > 2 && strcmp(argv[1], "--dump") == 0) {
         std::ifstream in(argv[2]);

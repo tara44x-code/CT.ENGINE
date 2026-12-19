@@ -24,8 +24,10 @@ struct CtEntry {
     // runtime
     bool active = false;               // frozen
     std::string value;                 // value to freeze / write
-    int hotkeyVk = 0;                  // virtual key assigned in CT.ENGINE
+    int hotkeyVk = 0;                  // key chosen in CT.ENGINE (0 = none)
+    int hotkeyMods = 0;                // 1 Alt, 2 Ctrl, 4 Shift
     bool custom = false;               // added from the memory scanner
+    std::string original;              // value before CT.ENGINE first changed it (for "restore")
 
     bool IsValue() const { return VarTypeSize(type) > 0; }
 };
@@ -40,6 +42,7 @@ struct CtTable {
 };
 
 bool LoadCtFromString(const std::string& xml, CtTable& out, std::string& err);
+std::string SaveCtToString(const CtTable& t);  // Cheat Engine compatible XML (groups, pointers, values, scripts)
 
 // ---- address expressions ----------------------------------------------------
 // Supports: hex numbers, module names ("game.exe" or "\"game.exe\""), + and -,

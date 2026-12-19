@@ -1,22 +1,22 @@
-// CT.ENGINE - window, DirectX 11, tray icon, floating bubble and hotkeys
+// CT.ENGINE - window, tray icon, floating bubble, shortcuts, start-up log
 // Developer: مهند سات لنك  ·  https://github.com/tara44x-code/CT.ENGINE
 #include "winutil.h"
 
 #include <commdlg.h>
-#include <d3d11.h>
 #include <shellapi.h>
 #include <wincodec.h>
 
 #include <algorithm>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <vector>
 
-#include "../third_party/imgui/backends/imgui_impl_dx11.h"
 #include "../third_party/imgui/backends/imgui_impl_win32.h"
 #include "../third_party/imgui/imgui.h"
 #include "app.h"
+#include "render.h"
 #include "ui.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -29,25 +29,58 @@ int RunSelfTest(App& app, const std::wstring& ctPath, const std::string& exeName
 #define WM_TRAY (WM_APP + 1)
 #define HK_TOGGLE 1
 #define HK_ENTRY_BASE 100
+#define HK_ENTRY_MAX 600
 
 enum class Mode { Panel, Bubble, Hidden };
 
 static App g_app;
 static HWND g_hwnd = nullptr;
+static HINSTANCE g_inst = nullptr;
 static Mode g_mode = Mode::Hidden;
-static ID3D11Device* g_dev = nullptr;
-static ID3D11DeviceContext* g_ctx = nullptr;
-static IDXGISwapChain* g_swap = nullptr;
-static ID3D11RenderTargetView* g_rtv = nullptr;
-static ID3D11ShaderResourceView* g_logoSrv = nullptr;
-static UINT g_resizeW = 0, g_resizeH = 0;
+static int g_resizeW = 0, g_resizeH = 0;
 static NOTIFYICONDATAW g_nid = {};
+static bool g_trayAdded = false;
 static bool g_bubbleHidden = false;
 static float g_dpi = 1.0f;
 static bool g_shotMode = false;
+static bool g_panelFocused = false;
 // bubble dragging
 static bool g_drag = false, g_dragMoved = false;
 static POINT g_dragStart = {}, g_winStart = {};
+// logo pixels (decoded once, uploaded to whichever renderer runs)
+static std::vector<BYTE> g_logoPx;
+static UINT g_logoW = 0, g_logoH = 0;
+
+// ---- start-up log: CT.ENGINE.log next to the program ------------------------------------
+static FILE* g_logFile = nullptr;
+
+void Log(const char* fmt, ...) {
+    if (!g_logFile) return;
+    char b[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(b, sizeof(b), fmt, ap);
+    va_end(ap);
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    fprintf(g_logFile, "%02d:%02d:%02d.%03d  %s\n", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, b);
+    fflush(g_logFile);
+}
+
+static std::wstring LogPath() { return ExeDir() + L"\\CT.ENGINE.log"; }
+
+static LONG WINAPI CrashFilter(EXCEPTION_POINTERS* ep) {
+    DWORD code = ep && ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionCode : 0;
+    void* addr = ep && ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionAddress : nullptr;
+    HMODULE mod = nullptr;
+    wchar_t modName[MAX_PATH] = L"?";
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)addr, &mod)) GetModuleFileNameW(mod, modName, MAX_PATH);
+    Log("CRASH code=0x%08lX at %p (%s+0x%llX)", code, addr, ToUtf8(modName).c_str(), (unsigned long long)((uintptr_t)addr - (uintptr_t)mod));
+    wchar_t msg[700];
+    swprintf(msg, 700, L"CT.ENGINE توقف بسبب خطأ\nCT.ENGINE stopped because of an error\n\ncode 0x%08lX\n%s\n\n%s", code, modName, LogPath().c_str());
+    if (!g_shotMode) MessageBoxW(nullptr, msg, L"CT.ENGINE", MB_ICONERROR);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
 
 // ---- platform functions used by the app ------------------------------------------------
 double PlatformTime() {
@@ -72,29 +105,43 @@ bool PlatformReadFile(const std::string& path, std::string& out) {
     return ok;
 }
 
-bool PlatformOpenCtDialog(std::string& path) {
+bool PlatformWriteFile(const std::string& path, const std::string& data) {
+    HANDLE h = CreateFileW(ToWide(path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD wr = 0;
+    bool ok = WriteFile(h, data.data(), (DWORD)data.size(), &wr, nullptr) && wr == data.size();
+    CloseHandle(h);
+    return ok;
+}
+
+static bool FileDialog(bool save, const std::string& suggested, std::string& path) {
     wchar_t file[MAX_PATH * 4] = {0};
+    if (save) wcsncpy_s(file, ToWide(suggested).c_str(), _TRUNCATE);
     OPENFILENAMEW ofn = {};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = g_hwnd;
     ofn.lpstrFilter = L"Cheat Engine table (*.CT)\0*.CT;*.ct\0All files (*.*)\0*.*\0";
     ofn.lpstrFile = file;
     ofn.nMaxFile = MAX_PATH * 4;
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+    ofn.lpstrDefExt = L"CT";
+    ofn.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
     // keep the dialog above our always-on-top panel
     SetWindowPos(g_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    BOOL ok = GetOpenFileNameW(&ofn);
+    BOOL ok = save ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn);
     if (g_app.settings.panelTopmost) SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     if (!ok) return false;
     path = ToUtf8(file);
     return true;
 }
 
+bool PlatformOpenCtDialog(std::string& path) { return FileDialog(false, "", path); }
+bool PlatformSaveCtDialog(const std::string& suggestedName, std::string& path) { return FileDialog(true, suggestedName, path); }
+
 void PlatformOpenUrl(const std::string& url) { ShellExecuteW(nullptr, L"open", ToWide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
 
 void PlatformNotify(const std::string& text) {
     // a tray balloon only while the panel is hidden; the panel shows its own toast
-    if (g_mode == Mode::Panel || g_shotMode || !g_nid.cbSize) return;
+    if (g_mode == Mode::Panel || g_shotMode || !g_trayAdded) return;
     NOTIFYICONDATAW n = g_nid;
     n.uFlags = NIF_INFO;
     wcsncpy_s(n.szInfoTitle, L"CT.ENGINE", _TRUNCATE);
@@ -103,12 +150,49 @@ void PlatformNotify(const std::string& text) {
     Shell_NotifyIconW(NIM_MODIFY, &n);
 }
 
-std::string HotkeyName(int vk) {
-    if (vk >= VK_F1 && vk <= VK_F24) return "Ctrl+F" + std::to_string(vk - VK_F1 + 1);
-    return "?";
+std::string HotkeyName(int vk, int mods) {
+    std::string s;
+    if (mods & MOD_CONTROL) s += "Ctrl+";
+    if (mods & MOD_ALT) s += "Alt+";
+    if (mods & MOD_SHIFT) s += "Shift+";
+    char b[32] = {0};
+    if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) b[0] = (char)vk;
+    else if (vk >= VK_F1 && vk <= VK_F24) snprintf(b, sizeof(b), "F%d", vk - VK_F1 + 1);
+    else if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) snprintf(b, sizeof(b), "Num%d", vk - VK_NUMPAD0);
+    else {
+        switch (vk) {
+            case VK_INSERT: return s + "Insert";
+            case VK_DELETE: return s + "Del";
+            case VK_HOME: return s + "Home";
+            case VK_END: return s + "End";
+            case VK_PRIOR: return s + "PgUp";
+            case VK_NEXT: return s + "PgDn";
+            case VK_SPACE: return s + "Space";
+            case VK_TAB: return s + "Tab";
+            case VK_RETURN: return s + "Enter";
+            case VK_LEFT: return s + "Left";
+            case VK_RIGHT: return s + "Right";
+            case VK_UP: return s + "Up";
+            case VK_DOWN: return s + "Down";
+            case VK_PAUSE: return s + "Pause";
+            case VK_SCROLL: return s + "ScrollLock";
+            case VK_MULTIPLY: return s + "Num*";
+            case VK_ADD: return s + "Num+";
+            case VK_SUBTRACT: return s + "Num-";
+            case VK_DIVIDE: return s + "Num/";
+            case VK_DECIMAL: return s + "Num.";
+            case VK_XBUTTON1: return s + "Mouse4";
+            case VK_XBUTTON2: return s + "Mouse5";
+            default: break;
+        }
+        UINT ch = MapVirtualKeyW((UINT)vk, MAPVK_VK_TO_CHAR) & 0x7FFF;
+        if (ch > 32 && ch < 127) b[0] = (char)ch;
+        else snprintf(b, sizeof(b), "Key%d", vk);
+    }
+    return s + b;
 }
 
-// ---- resources ------------------------------------------------------------------------
+// ---- resources -------------------------------------------------------------------------------
 static bool LoadRc(int id, void** data, DWORD* size) {
     HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10) /* RT_RCDATA */);
     if (!r) return false;
@@ -119,90 +203,60 @@ static bool LoadRc(int id, void** data, DWORD* size) {
     return *data && *size;
 }
 
-static void LoadLogo() {
+static void DecodeLogo() {
     void* data;
     DWORD size;
     if (!LoadRc(IDR_LOGO, &data, &size)) return;
     IWICImagingFactory* f = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f)))) return;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f)))) { Log("WIC not available, no logo"); return; }
     IWICStream* st = nullptr;
     IWICBitmapDecoder* dec = nullptr;
     IWICBitmapFrameDecode* fr = nullptr;
     IWICFormatConverter* cv = nullptr;
-    UINT w = 0, h = 0;
-    std::vector<BYTE> px;
     if (SUCCEEDED(f->CreateStream(&st)) && SUCCEEDED(st->InitializeFromMemory((BYTE*)data, size)) &&
         SUCCEEDED(f->CreateDecoderFromStream(st, nullptr, WICDecodeMetadataCacheOnLoad, &dec)) && SUCCEEDED(dec->GetFrame(0, &fr)) &&
         SUCCEEDED(f->CreateFormatConverter(&cv)) &&
         SUCCEEDED(cv->Initialize(fr, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) &&
-        SUCCEEDED(cv->GetSize(&w, &h))) {
-        px.resize((size_t)w * h * 4);
-        if (FAILED(cv->CopyPixels(nullptr, w * 4, (UINT)px.size(), px.data()))) px.clear();
+        SUCCEEDED(cv->GetSize(&g_logoW, &g_logoH))) {
+        g_logoPx.resize((size_t)g_logoW * g_logoH * 4);
+        if (FAILED(cv->CopyPixels(nullptr, g_logoW * 4, (UINT)g_logoPx.size(), g_logoPx.data()))) g_logoPx.clear();
     }
     if (cv) cv->Release();
     if (fr) fr->Release();
     if (dec) dec->Release();
     if (st) st->Release();
     f->Release();
-    if (px.empty()) return;
-    D3D11_TEXTURE2D_DESC td = {};
-    td.Width = w;
-    td.Height = h;
-    td.MipLevels = 1;
-    td.ArraySize = 1;
-    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    td.SampleDesc.Count = 1;
-    td.Usage = D3D11_USAGE_DEFAULT;
-    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    D3D11_SUBRESOURCE_DATA sd = {px.data(), w * 4, 0};
-    ID3D11Texture2D* tex = nullptr;
-    if (FAILED(g_dev->CreateTexture2D(&td, &sd, &tex))) return;
-    g_dev->CreateShaderResourceView(tex, nullptr, &g_logoSrv);
-    tex->Release();
-    g_app.logoTex = (unsigned long long)(uintptr_t)g_logoSrv;
-    g_app.logoAspect = (float)w / (float)h;
 }
 
-// ---- D3D --------------------------------------------------------------------------------
-static void CreateRT() {
-    ID3D11Texture2D* bb = nullptr;
-    if (SUCCEEDED(g_swap->GetBuffer(0, IID_PPV_ARGS(&bb)))) {
-        g_dev->CreateRenderTargetView(bb, nullptr, &g_rtv);
-        bb->Release();
+static bool SavePng(const std::wstring& path, const std::vector<uint8_t>& rgba, int w, int h) {
+    std::vector<BYTE> px(rgba.size());
+    for (size_t i = 0; i + 3 < rgba.size(); i += 4) {  // RGBA -> BGRA, opaque
+        px[i] = rgba[i + 2];
+        px[i + 1] = rgba[i + 1];
+        px[i + 2] = rgba[i];
+        px[i + 3] = 255;
     }
-}
-static void CleanupRT() {
-    if (g_rtv) { g_rtv->Release(); g_rtv = nullptr; }
-}
-
-static bool CreateDevice(HWND hwnd) {
-    DXGI_SWAP_CHAIN_DESC sd = {};
-    sd.BufferCount = 1;
-    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    sd.OutputWindow = hwnd;
-    sd.SampleDesc.Count = 1;
-    sd.Windowed = TRUE;
-    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
-    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
-    D3D_FEATURE_LEVEL got;
-    HRESULT hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 3, D3D11_SDK_VERSION, &sd, &g_swap, &g_dev, &got, &g_ctx);
-    if (FAILED(hr))  // no GPU driver (virtual machines, some emulators): software renderer
-        hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, levels, 3, D3D11_SDK_VERSION, &sd, &g_swap, &g_dev, &got, &g_ctx);
-    if (FAILED(hr)) return false;
-    CreateRT();
-    return true;
+    IWICImagingFactory* f = nullptr;
+    IWICStream* s = nullptr;
+    IWICBitmapEncoder* enc = nullptr;
+    IWICBitmapFrameEncode* fr = nullptr;
+    bool ok = false;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) && SUCCEEDED(f->CreateStream(&s)) &&
+        SUCCEEDED(s->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) && SUCCEEDED(f->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) &&
+        SUCCEEDED(enc->Initialize(s, WICBitmapEncoderNoCache)) && SUCCEEDED(enc->CreateNewFrame(&fr, nullptr)) && SUCCEEDED(fr->Initialize(nullptr)) &&
+        SUCCEEDED(fr->SetSize((UINT)w, (UINT)h))) {
+        WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+        fr->SetPixelFormat(&fmt);
+        ok = SUCCEEDED(fr->WritePixels((UINT)h, (UINT)w * 4, (UINT)px.size(), px.data())) && SUCCEEDED(fr->Commit()) && SUCCEEDED(enc->Commit());
+    }
+    if (fr) fr->Release();
+    if (enc) enc->Release();
+    if (s) s->Release();
+    if (f) f->Release();
+    return ok;
 }
 
-static void CleanupDevice() {
-    CleanupRT();
-    if (g_logoSrv) g_logoSrv->Release();
-    if (g_swap) g_swap->Release();
-    if (g_ctx) g_ctx->Release();
-    if (g_dev) g_dev->Release();
-}
-
-// ---- window modes ---------------------------------------------------------------------------
+// ---- window modes ----------------------------------------------------------------------------
 static RECT WorkArea() {
     RECT wa;
     HMONITOR mon = MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTOPRIMARY);
@@ -224,7 +278,7 @@ static void ComputeScale() {
 
 static void SaveCurrentPos() {
     RECT r;
-    if (!GetWindowRect(g_hwnd, &r)) return;
+    if (!g_hwnd || !GetWindowRect(g_hwnd, &r)) return;
     if (g_mode == Mode::Panel) { g_app.settings.panelX = r.left; g_app.settings.panelY = r.top; }
     if (g_mode == Mode::Bubble) { g_app.settings.bubbleX = r.left; g_app.settings.bubbleY = r.top; }
 }
@@ -240,6 +294,7 @@ static void Clamp(int& x, int& y, int w, int h) {
 static void SetMode(Mode m) {
     if (g_mode != Mode::Hidden) SaveCurrentPos();
     g_mode = m;
+    g_app.captureTarget = -2;
     ShowWindow(g_hwnd, SW_HIDE);
     if (m == Mode::Hidden) return;
     RECT wa = WorkArea();
@@ -254,75 +309,165 @@ static void SetMode(Mode m) {
         SetWindowRgn(g_hwnd, CreateRoundRectRgn(0, 0, w + 1, h + 1, (int)(44 * g_app.scale), (int)(44 * g_app.scale)), FALSE);
         SetWindowPos(g_hwnd, top ? HWND_TOPMOST : HWND_NOTOPMOST, x, y, w, h, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
         SetForegroundWindow(g_hwnd);
+        Log("panel %dx%d at %d,%d (scale %.2f)", w, h, x, y, g_app.scale);
     } else {
         int s = BubbleSize();
         int x = g_app.settings.bubbleX, y = g_app.settings.bubbleY;
         if (x == -1 && y == -1) { x = wa.right - s - 16; y = wa.top + (wa.bottom - wa.top) / 3; }
         Clamp(x, y, s, s);
-        bool layered = g_app.settings.bubbleOpacity < 100;
+        bool layered = g_app.settings.bubbleOpacity < 100 && RenderSupportsLayered();
         SetWindowLongPtrW(g_hwnd, GWL_EXSTYLE, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | (layered ? WS_EX_LAYERED : 0));
         if (layered) SetLayeredWindowAttributes(g_hwnd, 0, (BYTE)(g_app.settings.bubbleOpacity * 255 / 100), LWA_ALPHA);
         SetWindowRgn(g_hwnd, CreateEllipticRgn(0, 0, s + 1, s + 1), FALSE);
         SetWindowPos(g_hwnd, HWND_TOPMOST, x, y, s, s, SWP_FRAMECHANGED | SWP_NOACTIVATE | (g_bubbleHidden ? 0 : SWP_SHOWWINDOW));
+        Log("bubble %d at %d,%d", s, x, y);
     }
     g_app.settingsDirty = true;
 }
 
-static void TogglePanel() {
-    if (g_mode == Mode::Panel) SetMode(Mode::Bubble);
-    else SetMode(Mode::Panel);
+static void TogglePanel() { SetMode(g_mode == Mode::Panel ? Mode::Bubble : Mode::Panel); }
+
+// ---- shortcuts ---------------------------------------------------------------------------------
+// Each key is registered with Windows so it works while the game has focus. A key Windows refuses
+// (already taken) is watched with GetAsyncKeyState instead. While our panel has focus, keys come from
+// the window's own key messages, so typing in the panel never triggers anything by mistake.
+struct Binding {
+    int id, vk, mods, entry;  // entry -1 = open/close panel
+    bool registered, down;
+};
+static std::vector<Binding> g_bind;
+static bool g_registered = false;
+
+static void UnregisterAll() {
+    for (auto& b : g_bind)
+        if (b.registered) { UnregisterHotKey(g_hwnd, b.id); b.registered = false; }
+    g_registered = false;
 }
 
-static void RegisterHotkeys() {
-    for (int k = 0; k < 24; k++) UnregisterHotKey(g_hwnd, HK_ENTRY_BASE + k);
-    UnregisterHotKey(g_hwnd, HK_TOGGLE);
+static void RegisterAll() {
+    UnregisterAll();
+    if (g_shotMode) return;
     const UINT kNoRepeat = 0x4000;  // MOD_NOREPEAT
-    if (!RegisterHotKey(g_hwnd, HK_TOGGLE, kNoRepeat, VK_INSERT)) RegisterHotKey(g_hwnd, HK_TOGGLE, 0, VK_INSERT);
-    for (auto& e : g_app.table.entries) {
-        if (e.hotkeyVk < VK_F1 || e.hotkeyVk > VK_F12) continue;
-        int id = HK_ENTRY_BASE + (e.hotkeyVk - VK_F1);
-        if (!RegisterHotKey(g_hwnd, id, MOD_CONTROL | kNoRepeat, e.hotkeyVk)) RegisterHotKey(g_hwnd, id, MOD_CONTROL, e.hotkeyVk);
+    for (auto& b : g_bind) {
+        b.registered = RegisterHotKey(g_hwnd, b.id, (UINT)b.mods | kNoRepeat, (UINT)b.vk) || RegisterHotKey(g_hwnd, b.id, (UINT)b.mods, (UINT)b.vk);
+        if (!b.registered) Log("shortcut %s is taken by another program, watching it instead", HotkeyName(b.vk, b.mods).c_str());
+    }
+    g_registered = true;
+}
+
+static void RebuildBindings() {
+    UnregisterAll();
+    g_bind.clear();
+    g_bind.push_back({HK_TOGGLE, g_app.settings.toggleVk, g_app.settings.toggleMods, -1, false, false});
+    for (size_t i = 0; i < g_app.table.entries.size() && HK_ENTRY_BASE + (int)i < HK_ENTRY_MAX; i++) {
+        const CtEntry& e = g_app.table.entries[i];
+        if (e.hotkeyVk) g_bind.push_back({HK_ENTRY_BASE + (int)i, e.hotkeyVk, e.hotkeyMods, (int)i, false, false});
+    }
+    if (!g_panelFocused) RegisterAll();
+}
+
+static void Trigger(const Binding& b) {
+    if (b.entry < 0) TogglePanel();
+    else g_app.ToggleEntry((size_t)b.entry);
+}
+
+static int CurrentMods(bool async) {
+    auto down = [async](int vk) { return async ? (GetAsyncKeyState(vk) & 0x8000) != 0 : (GetKeyState(vk) & 0x8000) != 0; };
+    return (down(VK_CONTROL) ? MOD_CONTROL : 0) | (down(VK_MENU) ? MOD_ALT : 0) | (down(VK_SHIFT) ? MOD_SHIFT : 0);
+}
+
+static void PollUnregistered() {
+    if (g_panelFocused || !g_registered) return;
+    for (size_t i = 0; i < g_bind.size(); i++) {
+        Binding& b = g_bind[i];
+        if (b.registered) continue;
+        bool now = (GetAsyncKeyState(b.vk) & 0x8000) != 0 && CurrentMods(true) == b.mods;
+        bool fire = now && !b.down;
+        b.down = now;
+        if (fire) { Binding copy = b; Trigger(copy); return; }  // Trigger may rebuild the list
     }
 }
 
-static void ShowTrayMenu() {
+// ---- tray icon and menu -----------------------------------------------------------------------
+static void SyncTray() {
+    bool want = g_app.settings.showTray && !g_shotMode;
+    if (want == g_trayAdded) return;
+    if (want) {
+        g_nid = {};
+        g_nid.cbSize = sizeof(g_nid);
+        g_nid.hWnd = g_hwnd;
+        g_nid.uID = 1;
+        g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        g_nid.uCallbackMessage = WM_TRAY;
+        g_nid.hIcon = (HICON)LoadImageW(g_inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+        wcsncpy_s(g_nid.szTip, L"CT.ENGINE", _TRUNCATE);
+        g_trayAdded = Shell_NotifyIconW(NIM_ADD, &g_nid) != FALSE;
+        Log("tray icon %s", g_trayAdded ? "added" : "not available");
+        if (!g_trayAdded) g_app.settings.showTray = false;
+    } else {
+        Shell_NotifyIconW(NIM_DELETE, &g_nid);
+        g_trayAdded = false;
+    }
+}
+
+static void ShowMenu() {
     bool ar = g_app.settings.arabic;
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, 1, ar ? L"فتح اللوحة" : L"Open panel");
-    AppendMenuW(m, MF_STRING | (g_bubbleHidden ? 0 : MF_CHECKED), 2, ar ? L"إظهار الدائرة العائمة" : L"Show floating bubble");
+    AppendMenuW(m, MF_STRING, 4, ar ? L"إطفاء الكل وإرجاع القيم" : L"All off, restore values");
+    if (g_trayAdded) AppendMenuW(m, MF_STRING | (g_bubbleHidden ? 0 : MF_CHECKED), 2, ar ? L"إظهار الدائرة العائمة" : L"Show floating bubble");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, 3, ar ? L"خروج" : L"Exit");
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(g_hwnd);
-    UINT flags = TPM_RETURNCMD | TPM_NONOTIFY | (ar ? TPM_LAYOUTRTL : 0);
-    int cmd = TrackPopupMenu(m, flags, p.x, p.y, 0, g_hwnd, nullptr);
+    int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | (ar ? TPM_LAYOUTRTL : 0), p.x, p.y, 0, g_hwnd, nullptr);
     DestroyMenu(m);
     if (cmd == 1) SetMode(Mode::Panel);
     else if (cmd == 2) {
         g_bubbleHidden = !g_bubbleHidden;
         if (g_mode == Mode::Bubble) ShowWindow(g_hwnd, g_bubbleHidden ? SW_HIDE : SW_SHOWNOACTIVATE);
     } else if (cmd == 3) g_app.wantExit = true;
+    else if (cmd == 4) g_app.RestoreAll();
 }
 
-static void AddTrayIcon() {
-    g_nid.cbSize = sizeof(g_nid);
-    g_nid.hWnd = g_hwnd;
-    g_nid.uID = 1;
-    g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-    g_nid.uCallbackMessage = WM_TRAY;
-    g_nid.hIcon = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
-    wcsncpy_s(g_nid.szTip, L"CT.ENGINE", _TRUNCATE);
-    Shell_NotifyIconW(NIM_ADD, &g_nid);
+// ---- window procedure ---------------------------------------------------------------------------
+static bool IsModifierKey(WPARAM vk) {
+    return vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_LCONTROL || vk == VK_RCONTROL ||
+           vk == VK_LMENU || vk == VK_RMENU || vk == VK_LWIN || vk == VK_RWIN || vk == VK_CAPITAL || vk == VK_NUMLOCK;
 }
 
-// ---- window procedure -----------------------------------------------------------------------
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    if (g_mode != Mode::Bubble && ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) return true;
+    if (g_mode != Mode::Bubble && ImGui::GetCurrentContext() && ImGui::GetIO().BackendPlatformUserData && ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) return true;
     switch (msg) {
         case WM_SIZE:
             if (wp != SIZE_MINIMIZED) { g_resizeW = LOWORD(lp); g_resizeH = HIWORD(lp); }
             return 0;
+        case WM_ACTIVATE:
+            g_panelFocused = LOWORD(wp) != WA_INACTIVE && g_mode == Mode::Panel;
+            if (g_panelFocused) UnregisterAll();  // keys go to the panel itself while it is in front
+            else RegisterAll();
+            break;
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+            if (IsModifierKey(wp)) break;
+            if (g_app.captureTarget != -2) {
+                g_app.OnKeyCaptured((int)wp, CurrentMods(false));
+                return 0;
+            }
+            if (g_panelFocused && !(lp & (1 << 30)) && !ImGui::GetIO().WantTextInput) {
+                int mods = CurrentMods(false);
+                for (auto& b : g_bind)
+                    if (b.vk == (int)wp && b.mods == mods) { Binding copy = b; Trigger(copy); return 0; }
+            }
+            if (msg == WM_SYSKEYDOWN) break;
+            return 0;
+        case WM_XBUTTONDOWN:
+            if (g_app.captureTarget != -2) {
+                g_app.OnKeyCaptured(HIWORD(wp) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2, CurrentMods(false));
+                return TRUE;
+            }
+            break;
         case WM_NCHITTEST:
             if (g_mode == Mode::Panel) {
                 POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
@@ -330,8 +475,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 float s = g_app.scale;
                 int w = PanelW();
                 if (p.y >= 0 && p.y < (int)(78 * s)) {
-                    // leave the minimize button clickable
-                    int bx0 = g_app.Rtl() ? (int)(20 * s) : w - (int)(64 * s);
+                    int bx0 = g_app.Rtl() ? (int)(20 * s) : w - (int)(64 * s);  // leave the minimize button clickable
                     if (!(p.x >= bx0 && p.x <= bx0 + (int)(44 * s))) return HTCAPTION;
                 }
                 return HTCLIENT;
@@ -357,7 +501,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 POINT p;
                 GetCursorPos(&p);
                 int dx = p.x - g_dragStart.x, dy = p.y - g_dragStart.y;
-                if (abs(dx) > 4 || abs(dy) > 4) g_dragMoved = true;
+                if (abs(dx) > 6 || abs(dy) > 6) g_dragMoved = true;
                 if (g_dragMoved) SetWindowPos(hwnd, HWND_TOPMOST, g_winStart.x + dx, g_winStart.y + dy, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
                 return 0;
             }
@@ -372,106 +516,53 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             break;
         case WM_RBUTTONUP:
-            if (g_mode == Mode::Bubble) { ShowTrayMenu(); return 0; }
+            if (g_mode == Mode::Bubble) { ShowMenu(); return 0; }
             break;
         case WM_HOTKEY:
-            if (wp == HK_TOGGLE) TogglePanel();
-            else if (wp >= HK_ENTRY_BASE && wp < HK_ENTRY_BASE + 24) {
-                int vk = VK_F1 + (int)(wp - HK_ENTRY_BASE);
-                for (size_t i = 0; i < g_app.table.entries.size(); i++)
-                    if (g_app.table.entries[i].hotkeyVk == vk) { g_app.ToggleEntry(i); break; }
-            }
+            for (auto& b : g_bind)
+                if (b.id == (int)wp) { Binding copy = b; Trigger(copy); break; }
             return 0;
         case WM_TRAY:
             if (LOWORD(lp) == WM_LBUTTONUP || LOWORD(lp) == WM_LBUTTONDBLCLK) SetMode(Mode::Panel);
-            else if (LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_CONTEXTMENU) ShowTrayMenu();
+            else if (LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_CONTEXTMENU) ShowMenu();
             return 0;
         case WM_SYSCOMMAND:
             if ((wp & 0xfff0) == SC_KEYMENU) return 0;
             break;
         case WM_CLOSE:
-            SetMode(Mode::Bubble);  // closing hides to the bubble; exit is in the tray menu and settings
+            SetMode(Mode::Bubble);  // closing hides to the bubble; exit is in the menu and settings
             return 0;
         case WM_DESTROY:
-            PostQuitMessage(0);
+            if (hwnd == g_hwnd && !g_shotMode) PostQuitMessage(0);
             return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-// ---- rendering ----------------------------------------------------------------------------------
+static HWND CreateMainWindow() {
+    return CreateWindowExW(WS_EX_APPWINDOW, L"CT.ENGINE.window", L"CT.ENGINE", WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, 100, 100, kPanelW, kPanelH, nullptr, nullptr,
+                           g_inst, nullptr);
+}
+
+// ---- rendering -----------------------------------------------------------------------------------
 static void RenderFrame(bool bubble) {
     if (g_resizeW && g_resizeH) {
-        CleanupRT();
-        g_swap->ResizeBuffers(0, g_resizeW, g_resizeH, DXGI_FORMAT_UNKNOWN, 0);
+        RenderResize(g_resizeW, g_resizeH);
         g_resizeW = g_resizeH = 0;
-        CreateRT();
     }
-    ImGui_ImplDX11_NewFrame();
+    RenderNewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
     if (bubble) UiDrawBubble(g_app);
     else UiDrawPanel(g_app);
     ImGui::Render();
-    const float clear[4] = {0.043f, 0.051f, 0.09f, 1.0f};
-    g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
-    g_ctx->ClearRenderTargetView(g_rtv, clear);
-    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    RECT r;
+    GetClientRect(g_hwnd, &r);
+    RenderDraw(r.right, r.bottom);
 }
 
-static bool SaveBackbufferPng(const std::wstring& path) {
-    ID3D11Texture2D* bb = nullptr;
-    if (FAILED(g_swap->GetBuffer(0, IID_PPV_ARGS(&bb)))) return false;
-    D3D11_TEXTURE2D_DESC d;
-    bb->GetDesc(&d);
-    d.Usage = D3D11_USAGE_STAGING;
-    d.BindFlags = 0;
-    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    d.MiscFlags = 0;
-    ID3D11Texture2D* st = nullptr;
-    bool ok = false;
-    if (SUCCEEDED(g_dev->CreateTexture2D(&d, nullptr, &st))) {
-        g_ctx->CopyResource(st, bb);
-        D3D11_MAPPED_SUBRESOURCE m;
-        if (SUCCEEDED(g_ctx->Map(st, 0, D3D11_MAP_READ, 0, &m))) {
-            std::vector<BYTE> px((size_t)d.Width * d.Height * 4);
-            for (UINT y = 0; y < d.Height; y++) {
-                const BYTE* src = (const BYTE*)m.pData + (size_t)y * m.RowPitch;
-                BYTE* dst = &px[(size_t)y * d.Width * 4];
-                for (UINT x = 0; x < d.Width; x++) {  // RGBA -> BGRA, opaque
-                    dst[x * 4 + 0] = src[x * 4 + 2];
-                    dst[x * 4 + 1] = src[x * 4 + 1];
-                    dst[x * 4 + 2] = src[x * 4 + 0];
-                    dst[x * 4 + 3] = 255;
-                }
-            }
-            g_ctx->Unmap(st, 0);
-            IWICImagingFactory* f = nullptr;
-            IWICStream* s = nullptr;
-            IWICBitmapEncoder* enc = nullptr;
-            IWICBitmapFrameEncode* fr = nullptr;
-            if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) && SUCCEEDED(f->CreateStream(&s)) &&
-                SUCCEEDED(s->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) && SUCCEEDED(f->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) &&
-                SUCCEEDED(enc->Initialize(s, WICBitmapEncoderNoCache)) && SUCCEEDED(enc->CreateNewFrame(&fr, nullptr)) && SUCCEEDED(fr->Initialize(nullptr)) &&
-                SUCCEEDED(fr->SetSize(d.Width, d.Height))) {
-                WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
-                fr->SetPixelFormat(&fmt);
-                ok = SUCCEEDED(fr->WritePixels(d.Height, d.Width * 4, (UINT)px.size(), px.data())) && SUCCEEDED(fr->Commit()) && SUCCEEDED(enc->Commit());
-            }
-            if (fr) fr->Release();
-            if (enc) enc->Release();
-            if (s) s->Release();
-            if (f) f->Release();
-        }
-        st->Release();
-    }
-    bb->Release();
-    return ok;
-}
-
-// Renders each screen offscreen and saves PNGs (used by the automated checks on GitHub).
+// Renders each screen and saves PNGs (used by the automated checks on GitHub).
 static int RunScreenshots(const std::wstring& dir, const std::wstring& ct) {
-    g_shotMode = true;
     CreateDirectoryW(dir.c_str(), nullptr);
     std::string err;
     if (!ct.empty()) g_app.LoadCt(ToUtf8(ct), err);
@@ -481,70 +572,94 @@ static int RunScreenshots(const std::wstring& dir, const std::wstring& ct) {
         MSG m;
         while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
     };
+    int fails = 0;
     auto shot = [&](const wchar_t* name, bool bubble) {
+        std::vector<uint8_t> px;
+        int w = 0, h = 0;
         for (int f = 0; f < 4; f++) {
             g_app.Tick();
             RenderFrame(bubble);
-            g_swap->Present(0, 0);
+            if (f == 3 && !RenderReadPixels(px, w, h)) px.clear();
+            RenderPresent(false);
         }
-        bool ok = SaveBackbufferPng(dir + L"\\" + name + L".png");
-        return ok ? 0 : 1;
+        if (px.empty() || !SavePng(dir + L"\\" + name + L".png", px, w, h)) { fails++; Log("screenshot %s failed", ToUtf8(name).c_str()); }
     };
-    int fails = 0;
     g_app.scale = 1.0f;
     UiApplyStyle(g_app);
     sized(PanelW(), PanelH());
-    // a frozen entry so the "on" state shows
+    ShowWindow(g_hwnd, SW_SHOWNOACTIVATE);  // OpenGL only draws into a visible window
     for (size_t i = 0; i < g_app.table.entries.size(); i++)
         if (g_app.table.entries[i].IsValue()) { g_app.ToggleEntry(i); break; }
+    for (size_t i = 0; i < g_app.table.entries.size(); i++)  // a plain letter key, as used in Winlator
+        if (g_app.table.entries[i].description == "Ammo") g_app.table.entries[i].hotkeyVk = 'G', g_app.table.entries[i].hotkeyMods = 0;
     g_app.toast.clear();
-    fails += shot(L"1-cheats", false);
+    shot(L"1-cheats", false);
     g_app.showProcessPicker = true;
     g_app.procList = ListProcesses();
-    fails += shot(L"2-choose-game", false);
+    shot(L"2-choose-game", false);
     g_app.showProcessPicker = false;
     for (size_t i = 0; i < g_app.table.entries.size(); i++)
         if (g_app.table.entries[i].IsValue()) { g_app.editIndex = (int)i; snprintf(g_app.editBuf, sizeof(g_app.editBuf), "999999"); break; }
-    fails += shot(L"3-edit-value", false);
+    shot(L"3-edit-value", false);
     g_app.editIndex = -1;
+    g_app.captureTarget = 2;
+    shot(L"3b-pick-key", false);
+    g_app.captureTarget = -2;
     g_app.screen = Screen::Scanner;
     snprintf(g_app.scanValue, sizeof(g_app.scanValue), "500");
     if (g_app.proc.Attached()) {
         g_app.scanner.FirstScan(&g_app.proc, ScanType::Int32, "500");
         g_app.scanner.Wait();
     }
-    fails += shot(L"4-scanner", false);
+    shot(L"4-scanner", false);
     g_app.screen = Screen::Settings;
-    fails += shot(L"5-settings", false);
+    shot(L"5-settings", false);
     g_app.settings.arabic = false;
     g_app.settings.theme = 1;
     g_app.screen = Screen::Cheats;
-    fails += shot(L"6-cheats-english-pink", false);
+    shot(L"6-cheats-english-pink", false);
     g_app.settings.arabic = true;
     g_app.settings.theme = 0;
     sized(BubbleSize(), BubbleSize());
-    fails += shot(L"7-bubble", true);
+    shot(L"7-bubble", true);
+    ShowWindow(g_hwnd, SW_HIDE);
     return fails ? 3 : 0;
 }
 
-// ---- entry point -----------------------------------------------------------------------------
+// ---- entry point ------------------------------------------------------------------------------
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
+    g_inst = inst;
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     std::vector<std::wstring> args(argv, argv + argc);
     LocalFree(argv);
     auto arg = [&](size_t i) { return i < args.size() ? args[i] : std::wstring(); };
+    auto has = [&](const wchar_t* f) { return std::find(args.begin(), args.end(), std::wstring(f)) != args.end(); };
     bool selftest = arg(1) == L"--selftest";
-    bool shots = arg(1) == L"--shot";
-    bool startTray = arg(1) == L"--tray";
+    g_shotMode = arg(1) == L"--shot";
+
+    if (g_shotMode) CreateDirectoryW(arg(2).c_str(), nullptr);
+    if (!selftest) g_logFile = _wfopen((g_shotMode ? arg(2) + L"\\CT.ENGINE.log" : LogPath()).c_str(), L"w");
+    SetUnhandledExceptionFilter(CrashFilter);
+    Log("CT.ENGINE %s starting", CT_VERSION);
+    {
+        typedef const char*(__cdecl * WineVer)();
+        HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+        WineVer wv = nt ? (WineVer)GetProcAddress(nt, "wine_get_version") : nullptr;
+        Log("system: %s", wv ? (std::string("Wine ") + wv()).c_str() : "Windows");
+    }
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    if (!selftest && !shots) {
+    if (!selftest && !g_shotMode) {
         HANDLE mtx = CreateMutexW(nullptr, TRUE, L"CT.ENGINE.single.instance");
         if (mtx && GetLastError() == ERROR_ALREADY_EXISTS) {
             HWND other = FindWindowW(L"CT.ENGINE.window", nullptr);
-            if (other) PostMessageW(other, WM_TRAY, 0, WM_LBUTTONUP);  // show the running copy
-            return 0;
+            DWORD_PTR res = 0;
+            if (other && SendMessageTimeoutW(other, WM_TRAY, 0, WM_LBUTTONUP, SMTO_ABORTIFHUNG, 2000, &res)) {
+                Log("already running, showed the other copy");
+                return 0;
+            }
+            Log("an older copy did not answer, starting anyway");
         }
     }
     g_app.settings.Load();
@@ -552,7 +667,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
 
     ImGui_ImplWin32_EnableDpiAwareness();
     WNDCLASSEXW wc = {sizeof(wc)};
-    wc.style = CS_CLASSDC;
+    wc.style = CS_OWNDC;
     wc.lpfnWndProc = WndProc;
     wc.hInstance = inst;
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(IDI_APP));
@@ -560,22 +675,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
     wc.lpszClassName = L"CT.ENGINE.window";
     RegisterClassExW(&wc);
-    g_hwnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"CT.ENGINE", WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, 100, 100, kPanelW, kPanelH, nullptr, nullptr, inst, nullptr);
-    if (!g_hwnd || !CreateDevice(g_hwnd)) {
-        MessageBoxW(nullptr, L"DirectX 11 is not available.\nتعذر تشغيل DirectX 11.", L"CT.ENGINE", MB_ICONERROR);
-        return 1;
-    }
-    g_dpi = ImGui_ImplWin32_GetDpiScaleForHwnd(g_hwnd);
-    if (g_dpi < 0.5f) g_dpi = 1.0f;
-    ComputeScale();
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    ImGui_ImplWin32_Init(g_hwnd);
-    ImGui_ImplDX11_Init(g_dev, g_ctx);
     void* fdata;
     DWORD fsize;
     ImFontConfig cfg;
@@ -584,29 +689,68 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     if (LoadRc(IDR_FONT_BOLD, &fdata, &fsize)) g_app.fontBold = io.Fonts->AddFontFromMemoryTTF(fdata, (int)fsize, 16.0f, &cfg);
     if (!g_app.fontRegular) g_app.fontRegular = io.Fonts->AddFontDefault();
     if (!g_app.fontBold) g_app.fontBold = g_app.fontRegular;
-    LoadLogo();
+    DecodeLogo();
+
+    // drawing engine: OpenGL inside Wine (Winlator/GameHub), DirectX 11 on Windows; the other one if the first fails
+    Backend first = RunningUnderWine() ? Backend::OpenGL : Backend::DX11;
+    if (g_app.settings.renderer == 1) first = Backend::DX11;
+    if (g_app.settings.renderer == 2) first = Backend::OpenGL;
+    if (has(L"--dx11")) first = Backend::DX11;
+    if (has(L"--opengl")) first = Backend::OpenGL;
+    Backend order[2] = {first, first == Backend::DX11 ? Backend::OpenGL : Backend::DX11};
+    std::string errs;
+    for (Backend b : order) {
+        g_hwnd = CreateMainWindow();
+        if (!g_hwnd) { Log("CreateWindow failed (error %lu)", GetLastError()); break; }
+        std::string err;
+        Log("trying %s", b == Backend::DX11 ? "DirectX 11" : "OpenGL");
+        if (RenderInit(g_hwnd, b, err)) break;
+        errs += std::string(b == Backend::DX11 ? "DirectX 11: " : "OpenGL: ") + err + "\n";
+        HWND dead = g_hwnd;
+        g_hwnd = nullptr;
+        DestroyWindow(dead);  // a fresh window for the next engine
+    }
+    if (!g_hwnd || RenderBackend() == Backend::None) {
+        Log("no drawing engine works");
+        std::wstring m = L"تعذر تشغيل الرسم (DirectX 11 و OpenGL)\nNo drawing engine works.\n\n" + ToWide(errs) + L"\n" + LogPath();
+        MessageBoxW(nullptr, m.c_str(), L"CT.ENGINE", MB_ICONERROR);
+        return 1;
+    }
+    g_app.rendererName = RenderName();
+    Log("drawing with %s", RenderName());
+    ImGui_ImplWin32_Init(g_hwnd);
+    g_dpi = ImGui_ImplWin32_GetDpiScaleForHwnd(g_hwnd);
+    if (g_dpi < 0.5f) g_dpi = 1.0f;
+    ComputeScale();
+    if (!g_logoPx.empty()) {
+        g_app.logoTex = RenderCreateTexture(g_logoPx.data(), (int)g_logoW, (int)g_logoH);
+        g_app.logoAspect = (float)g_logoW / (float)g_logoH;
+    }
     UiApplyStyle(g_app);
 
-    if (shots) {
-        int rc = RunScreenshots(arg(2), arg(3));
-        ImGui_ImplDX11_Shutdown();
+    if (g_shotMode) {
+        std::wstring ct = arg(3).rfind(L"--", 0) == 0 ? L"" : arg(3);
+        int rc = RunScreenshots(arg(2), ct);
+        Log("screenshots done, code %d", rc);
         ImGui_ImplWin32_Shutdown();
+        RenderShutdown();
         ImGui::DestroyContext();
-        CleanupDevice();
         DestroyWindow(g_hwnd);
+        if (g_logFile) fclose(g_logFile);
         return rc;
     }
 
-    AddTrayIcon();
+    SyncTray();
     if (!g_app.settings.lastCt.empty()) {
         std::string err;
-        g_app.LoadCt(g_app.settings.lastCt, err);
+        if (!g_app.LoadCt(g_app.settings.lastCt, err)) Log("last CT not loaded: %s", err.c_str());
     }
     g_app.TryAutoAttach();
-    RegisterHotkeys();
+    RebuildBindings();
     if (g_app.settings.autoUpdate) g_app.updater.Check();
-    SetMode(startTray ? Mode::Bubble : Mode::Panel);
+    SetMode(has(L"--tray") ? Mode::Bubble : Mode::Panel);
     g_app.toast.clear();
+    Log("ready");
 
     double lastTick = 0, lastTop = 0, lastSave = 0;
     int lastTheme = g_app.settings.theme, lastBubble = g_app.settings.bubbleSize, lastOpacity = g_app.settings.bubbleOpacity;
@@ -623,16 +767,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
         if (!running) break;
         double now = PlatformTime();
         if (now - lastTick >= 0.1) { g_app.Tick(); lastTick = now; }
+        PollUnregistered();
         if (g_app.updater.GetState() != lastUpd) {
             lastUpd = g_app.updater.GetState();
             if (lastUpd == Updater::NewVersion) g_app.Toast(std::string(g_app.settings.arabic ? "يوجد تحديث جديد " : "Update available ") + g_app.updater.Latest());
         }
         if (g_app.wantExit) { DestroyWindow(g_hwnd); g_app.wantExit = false; continue; }
         if (g_app.wantBubble) { g_app.wantBubble = false; SetMode(Mode::Bubble); }
-        if (g_app.hotkeysDirty) { RegisterHotkeys(); g_app.hotkeysDirty = false; }
-        if (lastTopmost != g_app.settings.panelTopmost && g_mode == Mode::Panel) {
+        if (g_app.hotkeysDirty) { RebuildBindings(); g_app.hotkeysDirty = false; }
+        SyncTray();
+        if (lastTopmost != g_app.settings.panelTopmost && g_mode == Mode::Panel)
             SetWindowPos(g_hwnd, g_app.settings.panelTopmost ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        }
         lastTopmost = g_app.settings.panelTopmost;
         if (lastTheme != g_app.settings.theme || lastBubble != g_app.settings.bubbleSize || lastOpacity != g_app.settings.bubbleOpacity) {
             lastTheme = g_app.settings.theme;
@@ -650,20 +795,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
             if (!g_bubbleHidden) SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             lastTop = now;
         }
-        if (g_mode == Mode::Hidden || (g_mode == Mode::Bubble && g_bubbleHidden)) { Sleep(50); continue; }
+        if (g_mode == Mode::Hidden || (g_mode == Mode::Bubble && g_bubbleHidden)) { Sleep(30); continue; }
         RenderFrame(g_mode == Mode::Bubble);
-        HRESULT hr = g_swap->Present(1, 0);
-        if (hr == DXGI_STATUS_OCCLUDED) Sleep(16);
+        RenderPresent(true);
         if (g_mode == Mode::Bubble) Sleep(15);  // the bubble barely changes; keep the game's frame rate
     }
+    Log("exit");
     SaveCurrentPos();
     g_app.settings.Save();
-    Shell_NotifyIconW(NIM_DELETE, &g_nid);
-    for (auto& e : g_app.table.entries) e.active = false;
-    ImGui_ImplDX11_Shutdown();
+    if (g_trayAdded) Shell_NotifyIconW(NIM_DELETE, &g_nid);
+    UnregisterAll();
     ImGui_ImplWin32_Shutdown();
+    RenderShutdown();
     ImGui::DestroyContext();
-    CleanupDevice();
     CoUninitialize();
+    if (g_logFile) fclose(g_logFile);
     return 0;
 }

@@ -15,17 +15,17 @@ endif()
 set(IMGUI third_party/imgui)
 set(IMGUI_SOURCES
   ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/imgui_tables.cpp ${IMGUI}/imgui_widgets.cpp
-  ${IMGUI}/backends/imgui_impl_win32.cpp ${IMGUI}/backends/imgui_impl_dx11.cpp)
+  ${IMGUI}/backends/imgui_impl_win32.cpp ${IMGUI}/backends/imgui_impl_dx11.cpp ${IMGUI}/backends/imgui_impl_opengl2.cpp)
 
 set(CORE_SOURCES src/xml.cpp src/cttable.cpp src/arabic.cpp)
 
 if(WIN32)
   add_executable(CT.ENGINE WIN32
-    src/main.cpp src/app.cpp src/ui.cpp src/memory.cpp src/settings.cpp src/updater.cpp src/selftest.cpp
+    src/main.cpp src/render.cpp src/app.cpp src/ui.cpp src/memory.cpp src/settings.cpp src/updater.cpp src/selftest.cpp
     ${CORE_SOURCES} ${IMGUI_SOURCES} res/app.rc)
   target_include_directories(CT.ENGINE PRIVATE ${IMGUI})
   target_compile_definitions(CT.ENGINE PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-  target_link_libraries(CT.ENGINE PRIVATE d3d11 dxgi d3dcompiler windowscodecs winhttp comdlg32 shell32 ole32 user32 gdi32 dwmapi)
+  target_link_libraries(CT.ENGINE PRIVATE d3d11 dxgi d3dcompiler opengl32 windowscodecs winhttp comdlg32 shell32 ole32 user32 gdi32 dwmapi)
 
   add_executable(TestGame tests/TestGame/main.cpp)
   target_compile_definitions(TestGame PRIVATE _CRT_SECURE_NO_WARNINGS)

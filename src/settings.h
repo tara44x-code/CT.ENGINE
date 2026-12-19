@@ -11,6 +11,10 @@ struct Settings {
     bool notify = true;
     bool panelTopmost = true;
     bool arabic = true;
+    bool showTray = true;     // icon next to the clock (Windows only; Android has no tray)
+    int renderer = 0;         // 0 auto (OpenGL under Wine/Winlator, DirectX 11 on Windows), 1 DirectX 11, 2 OpenGL
+    int toggleVk = 0x2D;      // key that opens/closes the panel (default Insert)
+    int toggleMods = 0;       // 1 Alt, 2 Ctrl, 4 Shift
     int panelX = -1, panelY = -1;
     int bubbleX = -1, bubbleY = -1;
     std::string lastProcess;  // exe name to auto-attach
@@ -20,6 +24,10 @@ struct Settings {
     void Save() const;
     std::string ProfileFor(const std::string& exe) const;  // CT path remembered for this game
     void SetProfile(const std::string& exe, const std::string& ctPath) const;
+    // cheat keys chosen by the user, remembered per CT file and entry. returns false if none saved
+    bool LoadEntryKey(const std::string& ctName, const std::string& entryKey, int& vk, int& mods) const;
+    void SaveEntryKey(const std::string& ctName, const std::string& entryKey, int vk, int mods) const;
 };
 
 void ApplyStartWithWindows(bool on);
+bool RunningUnderWine();  // Winlator, GameHub and other Wine-based launchers

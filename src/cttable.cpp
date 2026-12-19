@@ -113,6 +113,66 @@ bool LoadCtFromString(const std::string& xml, CtTable& out, std::string& err) {
     return true;
 }
 
+static std::string Esc(const std::string& s) {
+    std::string o;
+    for (char c : s) {
+        if (c == '&') o += "&amp;";
+        else if (c == '<') o += "&lt;";
+        else if (c == '>') o += "&gt;";
+        else if (c == '"') o += "&quot;";
+        else o += c;
+    }
+    return o;
+}
+
+std::string SaveCtToString(const CtTable& t) {
+    std::string x = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<CheatTable CheatEngineTableVersion=\"45\">\r\n  <CheatEntries>\r\n";
+    int open = 0;  // nested groups still open
+    int nextId = 0;
+    for (auto& e : t.entries) nextId = std::max(nextId, e.id + 1);
+    for (size_t i = 0; i < t.entries.size(); i++) {
+        const CtEntry& e = t.entries[i];
+        int depth = std::min(e.depth, open);
+        while (open > depth) {
+            std::string ind((size_t)(open * 4), ' ');
+            x += ind + "</CheatEntries>\r\n" + ind.substr(2) + "</CheatEntry>\r\n";
+            open--;
+        }
+        std::string ind((size_t)(4 + open * 4), ' ');
+        int id = e.custom ? nextId++ : e.id;
+        x += ind + "<CheatEntry>\r\n";
+        x += ind + "  <ID>" + std::to_string(id) + "</ID>\r\n";
+        x += ind + "  <Description>\"" + Esc(e.description) + "\"</Description>\r\n";
+        if (e.type == VarType::Group) {
+            x += ind + "  <GroupHeader>1</GroupHeader>\r\n" + ind + "  <CheatEntries>\r\n";
+            open++;
+            continue;
+        }
+        if (!e.value.empty()) x += ind + "  <LastState Value=\"" + Esc(e.value) + "\"/>\r\n";
+        if (e.showAsHex) x += ind + "  <ShowAsHex>1</ShowAsHex>\r\n";
+        std::string tt = e.type == VarType::Unsupported ? e.typeText : (e.type == VarType::Script ? "Auto Assembler Script" : VarTypeName(e.type));
+        x += ind + "  <VariableType>" + Esc(tt) + "</VariableType>\r\n";
+        if (e.type == VarType::Script) {
+            x += ind + "  <AssemblerScript><![CDATA[" + e.script + "]]></AssemblerScript>\r\n";
+        } else if (!e.address.empty()) {
+            x += ind + "  <Address>" + Esc(e.address) + "</Address>\r\n";
+            if (!e.offsets.empty()) {
+                x += ind + "  <Offsets>\r\n";
+                for (auto& o : e.offsets) x += ind + "    <Offset>" + Esc(o) + "</Offset>\r\n";
+                x += ind + "  </Offsets>\r\n";
+            }
+        }
+        x += ind + "</CheatEntry>\r\n";
+    }
+    while (open > 0) {
+        std::string ind((size_t)(open * 4), ' ');
+        x += ind + "</CheatEntries>\r\n" + ind.substr(2) + "</CheatEntry>\r\n";
+        open--;
+    }
+    x += "  </CheatEntries>\r\n</CheatTable>\r\n";
+    return x;
+}
+
 // ---------------------------------------------------------------------------
 bool ParseHexOffset(const std::string& in, int64_t& out) {
     std::string s = Trim(in);

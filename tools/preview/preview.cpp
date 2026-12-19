@@ -14,6 +14,7 @@
 #include "../../src/app.h"
 #include "../../src/ui.h"
 #include "../../third_party/imgui/imgui.h"
+#include "../../third_party/imgui/imgui_internal.h"
 
 // ---------------- fake platform ----------------
 static double g_time = 0;
@@ -29,7 +30,15 @@ bool PlatformReadFile(const std::string& path, std::string& out) {
 }
 void PlatformOpenUrl(const std::string&) {}
 void PlatformNotify(const std::string&) {}
-std::string HotkeyName(int vk) { return "Ctrl+F" + std::to_string(vk - 0x70 + 1); }
+std::string HotkeyName(int vk, int mods) {
+    std::string s = (mods & 2) ? "Ctrl+" : "";
+    if (vk >= 0x70 && vk <= 0x87) return s + "F" + std::to_string(vk - 0x70 + 1);
+    return s + std::string(1, (char)vk);
+}
+bool PlatformSaveCtDialog(const std::string&, std::string&) { return false; }
+bool PlatformWriteFile(const std::string&, const std::string&) { return true; }
+bool Settings::LoadEntryKey(const std::string&, const std::string&, int&, int&) const { return false; }
+void Settings::SaveEntryKey(const std::string&, const std::string&, int, int) const {}
 
 void Settings::Load() {}
 void Settings::Save() const {}
@@ -289,10 +298,11 @@ int main(int argc, char** argv) {
     // freeze the first value
     for (size_t i = 0; i < app.table.entries.size(); i++)
         if (app.table.entries[i].IsValue()) { app.ToggleEntry(i); break; }
-    app.toast = "تم تفعيل: Health";
-    app.toastUntil = 1e9;
+    app.rendererName = "OpenGL";
+    app.SetEntryKey(1, 'G', 0);  // a plain letter, as you would use in Winlator
+    app.captureTarget = 2;
     frames(false, "1-cheats");
-    app.toast.clear();
+    app.captureTarget = -2;
     app.showProcessPicker = true;
     app.procList = ListProcesses();
     frames(false, "2-choose-game");
@@ -307,6 +317,8 @@ int main(int argc, char** argv) {
     frames(false, "4-scanner");
     app.screen = Screen::Settings;
     frames(false, "5-settings");
+    for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) if (strstr(w->Name, "##set")) w->Scroll.y = w->ScrollMax.y > 0 ? 330 : 0, w->ScrollTarget.y = 330;
+    frames(false, "5b-settings-lower");
     app.settings.arabic = false;
     app.settings.theme = 1;
     app.screen = Screen::Cheats;

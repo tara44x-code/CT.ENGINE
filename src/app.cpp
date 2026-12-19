@@ -12,6 +12,8 @@ static std::string BaseName(const std::string& p) {
     return s == std::string::npos ? p : p.substr(s + 1);
 }
 
+static std::string EntryKeyId(const CtEntry& e) { return std::to_string(e.id) + ":" + e.description; }
+
 const char* App::Vis(const std::string& logical) {
     auto it = visCache_.find(logical);
     if (it != visCache_.end()) return it->second.c_str();
@@ -38,9 +40,14 @@ bool App::LoadCtText(const std::string& xml, const std::string& path, std::strin
     if (!LoadCtFromString(xml, t, err)) return false;
     t.path = path;
     t.fileName = BaseName(path);
+    // default keys Ctrl+F1..F12; any key the user picked before for this table wins
     int k = 0;
-    for (auto& e : t.entries)
-        if (e.IsValue() && k < 12) e.hotkeyVk = kVkF1 + k++;
+    for (auto& e : t.entries) {
+        if (!e.IsValue()) continue;
+        if (k < 12) { e.hotkeyVk = kVkF1 + k++; e.hotkeyMods = 2; }
+        int vk, mods;
+        if (settings.LoadEntryKey(t.fileName, EntryKeyId(e), vk, mods)) { e.hotkeyVk = vk; e.hotkeyMods = mods; }
+    }
     table = std::move(t);
     rt.assign(table.entries.size(), EntryRuntime());
     tableLoaded = true;
@@ -53,7 +60,7 @@ bool App::LoadCtText(const std::string& xml, const std::string& path, std::strin
 }
 
 bool App::AttachPid(unsigned long pid, std::string& err) {
-    for (auto& e : table.entries) e.active = false;
+    for (auto& e : table.entries) { e.active = false; e.original.clear(); }
     if (!proc.Attach(pid, err)) return false;
     rt.assign(table.entries.size(), EntryRuntime());
     settings.lastProcess = proc.Exe();
@@ -135,6 +142,7 @@ void App::ToggleEntry(size_t i) {
     }
     e.active = !e.active;
     if (e.active) {
+        if (e.original.empty()) e.original = r.current;
         if (e.value.empty()) e.value = r.current;
         proc.WriteValueText(r.addr, e.type, e.showAsHex, e.value);
     }
@@ -147,7 +155,10 @@ bool App::SetEntryValue(size_t i, const std::string& text) {
     uint8_t tmp[8];
     if (!ValueToBytes(e.type, e.showAsHex, text, tmp)) return false;
     e.value = text;
-    if (proc.Attached() && rt[i].resolved) proc.WriteValueText(rt[i].addr, e.type, e.showAsHex, text);
+    if (proc.Attached() && rt[i].resolved) {
+        if (e.original.empty()) proc.ReadValueText(rt[i].addr, e.type, e.showAsHex, e.original);
+        proc.WriteValueText(rt[i].addr, e.type, e.showAsHex, text);
+    }
     return true;
 }
 
@@ -173,8 +184,8 @@ void App::AddScanResult(uint64_t addr) {
     if (used < 12) {
         for (int k = 0; k < 12; k++) {
             bool taken = false;
-            for (auto& x : table.entries) taken |= x.hotkeyVk == kVkF1 + k;
-            if (!taken) { e.hotkeyVk = kVkF1 + k; break; }
+            for (auto& x : table.entries) taken |= x.hotkeyVk == kVkF1 + k && x.hotkeyMods == 2;
+            if (!taken) { e.hotkeyVk = kVkF1 + k; e.hotkeyMods = 2; break; }
         }
     }
     table.entries.push_back(e);
@@ -188,4 +199,73 @@ int App::ActiveCount() const {
     int n = 0;
     for (auto& e : table.entries) n += e.active ? 1 : 0;
     return n;
+}
+
+void App::SetEntryKey(size_t i, int vk, int mods) {
+    if (i >= table.entries.size()) return;
+    CtEntry& e = table.entries[i];
+    e.hotkeyVk = vk;
+    e.hotkeyMods = vk ? mods : 0;
+    if (!e.custom) settings.SaveEntryKey(table.fileName, EntryKeyId(e), e.hotkeyVk, e.hotkeyMods);
+    hotkeysDirty = true;
+}
+
+bool App::OnKeyCaptured(int vk, int mods) {
+    const int kEsc = 0x1B, kBack = 0x08, kDel = 0x2E;
+    bool ar = settings.arabic;
+    int target = captureTarget;
+    if (target == -2) return false;
+    if (vk == kEsc) { captureTarget = -2; return true; }
+    if (target >= (int)table.entries.size()) { captureTarget = -2; return true; }
+    if (vk == kBack || vk == kDel) {
+        if (target >= 0) {
+            SetEntryKey((size_t)target, 0, 0);
+            Toast(ar ? "تم حذف الاختصار" : "Shortcut removed");
+        }
+        captureTarget = -2;
+        return true;
+    }
+    if (target >= 0 && vk == settings.toggleVk && mods == settings.toggleMods) {
+        Toast(ar ? "هذا زر فتح اللوحة، اختر غيره" : "That key opens the panel, pick another");
+        return true;
+    }
+    std::string name = HotkeyName(vk, mods);
+    if (target == -1) {
+        for (size_t i = 0; i < table.entries.size(); i++)  // a cheat using this key gives it up
+            if (table.entries[i].hotkeyVk == vk && table.entries[i].hotkeyMods == mods) SetEntryKey(i, 0, 0);
+        settings.toggleVk = vk;
+        settings.toggleMods = mods;
+        settingsDirty = hotkeysDirty = true;
+        Toast(std::string(ar ? "زر فتح اللوحة: " : "Panel key: ") + name);
+    } else {
+        for (size_t i = 0; i < table.entries.size(); i++)
+            if ((int)i != target && table.entries[i].hotkeyVk == vk && table.entries[i].hotkeyMods == mods) SetEntryKey(i, 0, 0);
+        SetEntryKey((size_t)target, vk, mods);
+        Toast(std::string(ar ? "الاختصار: " : "Shortcut: ") + name);
+    }
+    captureTarget = -2;
+    return true;
+}
+
+int App::RestoreAll() {
+    int n = 0;
+    ResolveAll();
+    for (size_t i = 0; i < table.entries.size(); i++) {
+        CtEntry& e = table.entries[i];
+        e.active = false;
+        if (e.original.empty()) continue;
+        if (proc.Attached() && rt[i].resolved && proc.WriteValueText(rt[i].addr, e.type, e.showAsHex, e.original)) n++;
+        e.original.clear();
+    }
+    Toast(settings.arabic ? (n ? "رجعت القيم الأصلية وانطفت كل التفعيلات" : "انطفت كل التفعيلات") : (n ? "Original values restored, all cheats off" : "All cheats off"));
+    return n;
+}
+
+bool App::ExportCt(const std::string& path, std::string& err) {
+    if (!tableLoaded || table.entries.empty()) { err = settings.arabic ? "ماكو تفعيلات للتصدير" : "Nothing to export"; return false; }
+    CtTable copy = table;
+    for (auto& e : copy.entries)  // the export keeps the values you set
+        if (e.IsValue() && e.value.empty()) e.value = rt.size() == table.entries.size() ? rt[&e - &copy.entries[0]].current : "";
+    if (!PlatformWriteFile(path, SaveCtToString(copy))) { err = settings.arabic ? "تعذر حفظ الملف" : "Cannot save the file"; return false; }
+    return true;
 }
