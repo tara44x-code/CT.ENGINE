@@ -442,7 +442,7 @@ void DrawTrainerKeys(ImDrawList* dl, float cw, bool rtl) {
         ImVec2 ts = TextSize(A->fontBold, Sc(11), hk.c_str());
         float chW = ts.x + Sc(14), chH = Sc(24);
         ImVec2 cpos(in.End(used, chW), p.y + (rh - chH) / 2);
-        if (Hit("##tkey", cpos, ImVec2(chW, chH))) A->captureTarget = capturing ? -2 : -100 - (int)i;
+        if (Hit("##tkey", cpos, ImVec2(chW, chH))) A->OpenKeyPicker(-100 - (int)i);
         dl->AddRectFilled(cpos, ImVec2(cpos.x + chW, cpos.y + chH), capturing ? Hex(Accent(), 140) : Hex(0x1A1E38), Sc(7));
         dl->AddRect(cpos, ImVec2(cpos.x + chW, cpos.y + chH), capturing ? Hex(Accent()) : Hex(0x2E3456), Sc(7), 0, Sc(1));
         Text(dl, A->fontBold, 11, ImVec2(cpos.x + Sc(7), cpos.y + (chH - ts.y) / 2), k.vk ? 0xC9CEEA : kMuted, hk.c_str());
@@ -462,16 +462,17 @@ void DrawTrainerKeys(ImDrawList* dl, float cw, bool rtl) {
     (void)removeAt;
     // footer: add a key, templates, start with the game
     ImVec2 fp = ImGui::GetCursorScreenPos();
-    float third = (cw - Sc(16)) / 3;
+    float half = (cw - Sc(8)) / 2;
     Lane fl{fp.x, fp.x + cw, rtl};
-    if (Button("##tadd", ImVec2(fl.Start(0, third), fp.y), ImVec2(third, Sc(34)), A->Tr("+ زر", "+ key"), 1)) A->AddTrainerKey();
-    if (Button("##tfling", ImVec2(fl.Start(third + Sc(8), third), fp.y), ImVec2(third, Sc(34)), A->Tr("قالب FLiNG", "FLiNG keys"), 1)) A->TrainerTemplate(0);
-    if (Button("##tfkeys", ImVec2(fl.Start(2 * third + Sc(16), third), fp.y), ImVec2(third, Sc(34)), "F1 - F12", 1)) A->TrainerTemplate(1);
-    float ay = fp.y + Sc(44);
+    if (Button("##tadd", ImVec2(fl.Start(0, half), fp.y), ImVec2(half, Sc(34)), A->Tr("+ زر", "+ key"), 1)) A->AddTrainerKey();
+    if (Button("##tfkeys", ImVec2(fl.Start(half + Sc(8), half), fp.y), ImVec2(half, Sc(34)), A->Tr("قالب F1 - F12", "F1 - F12 keys"), 1)) A->TrainerTemplate(1);
+    if (Button("##tfling", ImVec2(fl.Start(0, half), fp.y + Sc(42)), ImVec2(half, Sc(34)), A->Tr("قالب FLiNG جديد", "FLiNG (new)"), 1)) A->TrainerTemplate(0);
+    if (Button("##tflingold", ImVec2(fl.Start(half + Sc(8), half), fp.y + Sc(42)), ImVec2(half, Sc(34)), A->Tr("قالب FLiNG قديم", "FLiNG (old)"), 1)) A->TrainerTemplate(2);
+    float ay = fp.y + Sc(88);
     TextStart(dl, fl, 0, ay + Sc(4), A->fontRegular, 12.5f, kText, A->Tr("يشتغل ويه اللعبة", "Start with the game"));
     if (Toggle("##tauto", ImVec2(fl.End(0, Sc(46)), ay), A->trainer.autoStart, true, 46, 26)) { A->trainer.autoStart = !A->trainer.autoStart; A->SaveTrainer(); }
     ImGui::SetCursorScreenPos(fp);
-    ImGui::Dummy(ImVec2(cw, Sc(80)));
+    ImGui::Dummy(ImVec2(cw, Sc(124)));
 }
 
 void DrawCheatList(float W, float y, float h) {
@@ -549,7 +550,7 @@ void DrawCheatList(float W, float y, float h) {
             ImVec2 ts = TextSize(A->fontBold, Sc(11), hk.c_str());
             float chW = ts.x + Sc(14), chH = Sc(24);
             ImVec2 cpos(in.End(used, chW), p.y + (rh - chH) / 2);
-            if (Hit("##key", cpos, ImVec2(chW, chH))) A->captureTarget = capturing ? -2 : (int)i;
+            if (Hit("##key", cpos, ImVec2(chW, chH))) A->OpenKeyPicker((int)i);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", A->Tr("اضغط لتغيير الاختصار", "Click to change the shortcut"));
             unsigned acc = Accent();
             if (capturing) {
@@ -1069,7 +1070,7 @@ void DrawSettingsScreen(float W, float H) {
         std::string kn = capturing ? std::string(A->Tr("اضغط زر…", "Press a key…")) : HotkeyName(s.toggleVk, s.toggleMods);
         float kw = TextSize(A->fontBold, Sc(12), kn.c_str()).x + Sc(18);
         ImVec2 kp(in.End(0, kw), y + Sc(182));
-        if (Hit("##togglekey", kp, ImVec2(kw, Sc(30)))) A->captureTarget = capturing ? -2 : -1;
+        if (Hit("##togglekey", kp, ImVec2(kw, Sc(30)))) A->OpenKeyPicker(-1);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", A->Tr("اضغط لتغيير الزر", "Click to change the key"));
         if (capturing) dl->AddRectFilled(kp, ImVec2(kp.x + kw, kp.y + Sc(30)), Hex(Accent(), 90), Sc(8));
         dl->AddRect(kp, ImVec2(kp.x + kw, kp.y + Sc(30)), Hex(Accent()), Sc(8), 0, Sc(1));
@@ -1301,6 +1302,73 @@ void DrawEditPopup(float W, float H) {
     if (cancel || ImGui::IsKeyPressed(ImGuiKey_Escape)) { A->editIndex = -1; A->editArm = false; focusFrames = 0; }
 }
 
+void DrawKeyPicker(float W, float H) {
+    ImDrawList* fg = ImGui::GetWindowDrawList();
+    bool rtl = A->Rtl(), ar = A->settings.arabic;
+    fg->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(4, 5, 10, 215), Sc(22));
+    ImVec2 p(Sc(10), Sc(70)), sz(W - Sc(20), H - Sc(80));
+    fg->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(kBg), Sc(18));
+    fg->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(Accent(), 120), Sc(18), 0, Sc(1));
+    Lane in{p.x + Sc(12), p.x + sz.x - Sc(12), rtl};
+    TextStart(fg, in, 0, p.y + Sc(12), A->fontBold, 16, kText, A->Tr("اختار المفتاح", "Choose the key"));
+    if (IconButton("##kpclose", ImVec2(in.End(0, Sc(34)), p.y + Sc(8)), Sc(34), IconX)) { A->keyPickerOpen = false; A->captureTarget = -2; return; }
+    TextStart(fg, in, 0, p.y + Sc(38), A->fontRegular, 11.5f, kMuted, A->Tr("أو اضغط الزر من الكيبورد إذا عندك", "Or press it on a keyboard if you have one"));
+    // Ctrl / Alt / Shift (held together with the key)
+    const char* mn[3] = {"Ctrl", "Alt", "Shift"};
+    const int mv[3] = {2, 1, 4};
+    float mw = (in.Width() - Sc(16)) / 3;
+    for (int i = 0; i < 3; i++) {
+        char id[16];
+        snprintf(id, sizeof(id), "##kpm%d", i);
+        bool on = (A->keyPickerMods & mv[i]) != 0;
+        if (Button(id, ImVec2(in.Start(i * (mw + Sc(8)), mw), p.y + Sc(60)), ImVec2(mw, Sc(34)), mn[i], on ? 0 : 1)) A->keyPickerMods ^= mv[i];
+    }
+    float footer = Sc(54);
+    ImGui::SetCursorScreenPos(ImVec2(in.l, p.y + Sc(104)));
+    ImGui::BeginChild("##kplist", ImVec2(in.Width() + Sc(6), sz.y - Sc(104) - footer), 0, ImGuiWindowFlags_NoBackground);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float cw = ImGui::GetContentRegionAvail().x;
+    struct K { const char* label; int vk; };
+    struct Sec { const char* ar; const char* en; std::vector<K> keys; };
+    static const std::vector<Sec> secs = {
+        {"النمباد (أرقام جنب الكيبورد)", "Numpad", {{"Num 1", 0x61}, {"Num 2", 0x62}, {"Num 3", 0x63}, {"Num 4", 0x64}, {"Num 5", 0x65}, {"Num 6", 0x66}, {"Num 7", 0x67}, {"Num 8", 0x68}, {"Num 9", 0x69}, {"Num 0", 0x60}, {"Num .", 0x6E}, {"Num +", 0x6B}, {"Num -", 0x6D}, {"Num *", 0x6A}, {"Num /", 0x6F}}},
+        {"F1 - F12", "F1 - F12", {{"F1", 0x70}, {"F2", 0x71}, {"F3", 0x72}, {"F4", 0x73}, {"F5", 0x74}, {"F6", 0x75}, {"F7", 0x76}, {"F8", 0x77}, {"F9", 0x78}, {"F10", 0x79}, {"F11", 0x7A}, {"F12", 0x7B}}},
+        {"مفاتيح التنقل والأسهم", "Navigation and arrows", {{"Insert", 0x2D}, {"Home", 0x24}, {"PgUp", 0x21}, {"Del", 0x2E}, {"End", 0x23}, {"PgDn", 0x22}, {"Up", 0x26}, {"Down", 0x28}, {"Left", 0x25}, {"Right", 0x27}, {"Pause", 0x13}, {"Space", 0x20}, {"Tab", 0x09}, {"Enter", 0x0D}}},
+        {"الأرقام", "Numbers", {{"1", '1'}, {"2", '2'}, {"3", '3'}, {"4", '4'}, {"5", '5'}, {"6", '6'}, {"7", '7'}, {"8", '8'}, {"9", '9'}, {"0", '0'}}},
+        {"الحروف", "Letters", {{"A", 'A'}, {"B", 'B'}, {"C", 'C'}, {"D", 'D'}, {"E", 'E'}, {"F", 'F'}, {"G", 'G'}, {"H", 'H'}, {"I", 'I'}, {"J", 'J'}, {"K", 'K'}, {"L", 'L'}, {"M", 'M'},
+                                  {"N", 'N'}, {"O", 'O'}, {"P", 'P'}, {"Q", 'Q'}, {"R", 'R'}, {"S", 'S'}, {"T", 'T'}, {"U", 'U'}, {"V", 'V'}, {"W", 'W'}, {"X", 'X'}, {"Y", 'Y'}, {"Z", 'Z'}}},
+    };
+    const int cols = 5;
+    float gap = Sc(6), bw = (cw - gap * (cols - 1)) / cols, bh = Sc(40);
+    int picked = 0;
+    for (size_t si = 0; si < secs.size(); si++) {
+        ImVec2 hp = ImGui::GetCursorScreenPos();
+        TextStart(dl, Lane{hp.x, hp.x + cw, rtl}, 0, hp.y + Sc(4), A->fontBold, 12.5f, Accent(), A->Tr(secs[si].ar, secs[si].en));
+        ImGui::Dummy(ImVec2(cw, Sc(26)));
+        ImVec2 gp = ImGui::GetCursorScreenPos();
+        Lane gl{gp.x, gp.x + cw, rtl};
+        const auto& keys = secs[si].keys;
+        for (size_t k = 0; k < keys.size(); k++) {
+            int c = (int)(k % cols), r = (int)(k / cols);
+            ImVec2 bp(gl.Start(c * (bw + gap), bw), gp.y + r * (bh + gap));
+            char id[24];
+            snprintf(id, sizeof(id), "##kp%zu_%zu", si, k);
+            if (Button(id, bp, ImVec2(bw, bh), keys[k].label, 1)) picked = keys[k].vk;
+        }
+        int rows = (int)((keys.size() + cols - 1) / cols);
+        ImGui::SetCursorScreenPos(gp);
+        ImGui::Dummy(ImVec2(cw, rows * (bh + gap) + Sc(8)));
+    }
+    ImGui::EndChild();
+    if (picked) { A->OnKeyCaptured(picked, A->keyPickerMods); return; }
+    // footer: remove / cancel
+    float fy = p.y + sz.y - footer + Sc(8), half = (in.Width() - Sc(8)) / 2;
+    bool canClear = A->captureTarget != -1;
+    if (Button("##kpclear", ImVec2(in.Start(0, half), fy), ImVec2(half, Sc(40)), A->Tr("بدون اختصار", "No key"), 2, canClear)) A->OnKeyCaptured(0x08, 0);
+    if (Button("##kpcancel", ImVec2(in.Start(half + Sc(8), half), fy), ImVec2(half, Sc(40)), A->Tr("إلغاء", "Cancel"), 1)) { A->keyPickerOpen = false; A->captureTarget = -2; }
+    (void)ar;
+}
+
 void DrawTrainerName(float W, float H) {
     if (A->editTrainerKey < 0 || A->editTrainerKey >= (int)A->trainer.keys.size()) { A->editTrainerKey = -1; return; }
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1330,7 +1398,7 @@ void DrawTrainerName(float W, float H) {
 }
 
 void DrawToast(float W, float H) {
-    bool capture = A->captureTarget != -2;
+    bool capture = A->captureTarget != -2 && !A->keyPickerOpen;
     if (!capture && (A->toast.empty() || PlatformTime() > A->toastUntil)) return;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     const char* t = capture ? A->Tr("اضغط الزر اللي تريده  ·  Esc إلغاء  ·  Backspace حذف", "Press the key you want  ·  Esc cancel  ·  Backspace remove")
@@ -1411,7 +1479,7 @@ void UiDrawPanel(App& a) {
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), Hex(kBg), Sc(22));
     dl->AddRect(ImVec2(0.5f, 0.5f), ImVec2(W - 0.5f, H - 0.5f), Hex(Accent(), 70), Sc(22), 0, Sc(1));
     DrawHeader(W);
-    bool modal = a.showProcessPicker || a.editIndex >= 0 || a.showFolderPick || a.browserOpen || a.showReport || a.editTrainerKey >= 0;
+    bool modal = a.keyPickerOpen || a.showProcessPicker || a.editIndex >= 0 || a.showFolderPick || a.browserOpen || a.showReport || a.editTrainerKey >= 0;
     if (modal) ImGui::BeginDisabled();
     switch (a.screen) {
         case Screen::Cheats: DrawCheatsScreen(W, H); break;
@@ -1427,7 +1495,8 @@ void UiDrawPanel(App& a) {
         ImGui::SetNextWindowSize(ImVec2(W, H));
         // its own window on top: it receives every click, so nothing behind it can be pressed
         ImGui::Begin("##overlay", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings);
-        if (a.showReport) DrawReport(W, H);
+        if (a.keyPickerOpen) DrawKeyPicker(W, H);
+        else if (a.showReport) DrawReport(W, H);
         else if (a.editTrainerKey >= 0) DrawTrainerName(W, H);
         else if (a.browserOpen) DrawBrowser(W, H);
         else if (a.showFolderPick) DrawFolderPick(W, H);

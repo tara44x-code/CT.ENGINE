@@ -346,6 +346,7 @@ void App::SetEntryKey(size_t i, int vk, int mods) {
 }
 
 bool App::OnKeyCaptured(int vk, int mods) {
+    keyPickerOpen = false;
     const int kEsc = 0x1B, kBack = 0x08, kDel = 0x2E;
     bool ar = settings.arabic;
     int target = captureTarget;
@@ -629,11 +630,11 @@ void App::GoTo(Screen s) {
 }
 
 bool App::CanGoBack() const {
-    return showReport || editTrainerKey >= 0 || browserOpen || showFolderPick || showProcessPicker || editIndex >= 0 || captureTarget != -2 || !history.empty();
+    return keyPickerOpen || showReport || editTrainerKey >= 0 || browserOpen || showFolderPick || showProcessPicker || editIndex >= 0 || captureTarget != -2 || !history.empty();
 }
 
 void App::GoBack() {
-    if (captureTarget != -2) { captureTarget = -2; return; }
+    if (captureTarget != -2) { captureTarget = -2; keyPickerOpen = false; return; }
     if (showReport) { showReport = false; return; }
     if (editTrainerKey >= 0) { editTrainerKey = -1; return; }
     if (browserOpen) {  // inside the browser, back goes up one folder first
@@ -842,30 +843,36 @@ void App::PressTrainerKey(size_t i) {
 void App::TrainerTemplate(int kind) {
     bool ar = settings.arabic;
     trainer.keys.clear();
-    const int kNum0 = 0x60, kF1 = 0x70;
-    if (kind == 0) {  // FLiNG: Num1..Num0 then Ctrl+Num1..Num5
-        for (int i = 1; i <= 10; i++) {
-            TrainerKey k;
-            k.vk = kNum0 + (i % 10);
-            k.name = std::string(ar ? "تفعيل " : "Cheat ") + std::to_string(i);
-            trainer.keys.push_back(k);
-        }
-        for (int i = 1; i <= 5; i++) {
-            TrainerKey k;
-            k.vk = kNum0 + i;
-            k.mods = 2;
-            k.name = std::string(ar ? "تفعيل " : "Cheat ") + std::to_string(10 + i);
-            trainer.keys.push_back(k);
-        }
+    const int kNum0 = 0x60, kF1 = 0x70, kDecimal = 0x6E, kAdd = 0x6B, kSubtract = 0x6D, kHome = 0x24;
+    auto add = [&](int vk, int mods) {
+        TrainerKey k;
+        k.vk = vk;
+        k.mods = mods;
+        k.name = std::string(ar ? "تفعيل " : "Cheat ") + std::to_string(trainer.keys.size() + 1);
+        trainer.keys.push_back(k);
+    };
+    if (kind == 0) {  // newer FLiNG trainers: Num1..Num0, Num., Num+, then Ctrl+Num1..Num0
+        for (int i = 1; i <= 10; i++) add(kNum0 + (i % 10), 0);
+        add(kDecimal, 0);
+        add(kAdd, 0);
+        for (int i = 1; i <= 10; i++) add(kNum0 + (i % 10), 2);
+    } else if (kind == 2) {  // older FLiNG trainers: Num1..Num9, Num0, Num., Num+, Num-, Home (disable all)
+        for (int i = 1; i <= 10; i++) add(kNum0 + (i % 10), 0);
+        add(kDecimal, 0);
+        add(kAdd, 0);
+        add(kSubtract, 0);
+        add(kHome, 0);
+        trainer.keys.back().name = ar ? "إطفاء الكل" : "Disable all";
     } else {
-        for (int i = 0; i < 12; i++) {
-            TrainerKey k;
-            k.vk = kF1 + i;
-            k.name = std::string(ar ? "تفعيل " : "Cheat ") + std::to_string(i + 1);
-            trainer.keys.push_back(k);
-        }
+        for (int i = 0; i < 12; i++) add(kF1 + i, 0);
     }
     SaveTrainer();
+}
+
+void App::OpenKeyPicker(int target) {
+    captureTarget = target;  // a real keyboard still works while the picker is open
+    keyPickerOpen = true;
+    keyPickerMods = 0;
 }
 
 void App::AddTrainerKey() {
@@ -873,7 +880,7 @@ void App::AddTrainerKey() {
     k.name = std::string(settings.arabic ? "تفعيل " : "Cheat ") + std::to_string(trainer.keys.size() + 1);
     trainer.keys.push_back(k);
     SaveTrainer();
-    captureTarget = -100 - (int)(trainer.keys.size() - 1);  // pick its key right away
+    OpenKeyPicker(-100 - (int)(trainer.keys.size() - 1));  // pick its key right away
 }
 
 void App::RemoveTrainerKey(size_t i) {

@@ -10,6 +10,11 @@
 برنامج تفعيلات لألعاب الحاسبة **الأوفلاين**، يشتغل على ويندوز وداخل **Winlator** و**GameHub** على الأندرويد.
 تستدعي ملف **CT** (جدول Cheat Engine)، وتشغّل التفعيلات وتطفيها من نافذة صغيرة بحجم موبايل، أو من **دائرة عائمة** فوق اللعبة.
 
+## يشتغل على Winlator
+
+<p align="center"><img src="docs/winlator-dmc-infinite-health.jpg" width="720" alt="DmC Devil May Cry على Winlator ويه الدم اللانهائي"></p>
+<p align="center"><b>DmC: Devil May Cry</b> على موبايل أندرويد بـ <b>Winlator</b>، والدم اللانهائي مفعّل من CT.ENGINE عن طريق تراينر FLiNG.</p>
+
 ## الشاشات
 
 صور حقيقية من ويندوز، تتحدث تلقائياً ويه كل تحديث:

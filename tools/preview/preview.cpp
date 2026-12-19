@@ -362,6 +362,18 @@ int main(int argc, char** argv) {
     expect(app.screen == Screen::Games, "nav opens Games");
     click(94, 40);
     expect(app.screen == Screen::Cheats, "back returns to the previous screen");
+    // on-screen key picker: choose Num 3 for a trainer key by touch
+    app.trainer.path = "D:\\T.exe";
+    app.TrainerTemplate(2);
+    app.OpenKeyPicker(-100);
+    click(195, 222);
+    expect(!app.keyPickerOpen && app.trainer.keys[0].vk == 0x63 && app.captureTarget == -2, "key picker: tapping Num 3 sets the trainer key");
+    app.OpenKeyPicker(-100);
+    click(282, 152);  // Ctrl on (start side in Arabic = right)
+    click(195, 222);
+    expect(app.trainer.keys[0].vk == 0x63 && app.trainer.keys[0].mods == 2, "key picker: Ctrl + Num 3");
+    expect(app.trainer.keys.size() == 14 && app.trainer.keys[13].vk == 0x24, "FLiNG old template ends with Home");
+    app.trainer = Trainer();
     app.editIndex = 2;  // Money
     snprintf(app.editBuf, sizeof(app.editBuf), "777");
     click(275, 409);    // "Save & apply" in the edit window
@@ -415,6 +427,9 @@ int main(int argc, char** argv) {
     app.trainer.keys[1].name = "ذخيرة لا نهائية";
     app.screen = Screen::Cheats;
     frames(false, "12-trainer");
+    app.OpenKeyPicker(-101);
+    frames(false, "12d-key-picker");
+    app.keyPickerOpen = false; app.captureTarget = -2;
     {
         // scroll the list to show the trainer keys
         for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) if (strstr(w->Name, "##list")) w->Scroll.y = w->ScrollMax.y, w->ScrollTarget.y = 100000;

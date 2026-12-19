@@ -83,6 +83,8 @@ struct App {
     std::vector<std::string> reportFindings;
     std::string reportPath;
 
+    bool keyPickerOpen = false;  // on-screen keyboard to choose a key (phones have no keyboard)
+    int keyPickerMods = 0;
     int captureTarget = -2;  // waiting for a key press: -1 = open/close key, >= 0 = that cheat, -2 = nothing
     const char* rendererName = "";
 
@@ -120,7 +122,8 @@ struct App {
     bool TrainerRunning() const;
     void StartTrainer();
     void PressTrainerKey(size_t i);
-    void TrainerTemplate(int kind);  // 0 FLiNG numpad, 1 F1..F12
+    void TrainerTemplate(int kind);  // 0 FLiNG new, 1 F1..F12, 2 FLiNG old (Numpad + . - Home)
+    void OpenKeyPicker(int target);  // target like captureTarget
     void AddTrainerKey();
     void RemoveTrainerKey(size_t i);
     void RemoveTrainer();
