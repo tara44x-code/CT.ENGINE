@@ -53,6 +53,8 @@ struct App {
     unsigned long launchedPid = 0;
     std::string launchDir;         // lower-case folder of that exe
     double launchTime = -1000;
+    bool launchExitReported = false;
+    bool squareBubble = false;     // no window shapes (Winlator): draw the bubble as a rounded square
     bool showFolderPick = false;   // list of exe files found in a chosen folder
     std::string folderPicked;
     std::vector<std::string> folderExes;
@@ -155,7 +157,9 @@ long long PlatformFileSize(const std::string& path);
 // files with this extension (lower-case, e.g. ".exe") in dir and its sub-folders up to `depth` levels
 std::vector<std::string> PlatformListFiles(const std::string& dir, const char* ext, int depth);
 bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string& err);  // starts in the exe's own folder
-std::string PlatformProcessPath(unsigned long pid);                                // full exe path of a process
+std::string PlatformProcessPath(unsigned long pid);
+bool PlatformLaunchExited(unsigned long pid, unsigned long& exitCode);  // only for games started with PlatformLaunch
+void PlatformLog(const std::string& line);                                // full exe path of a process
 unsigned long long PlatformExeIcon(const std::string& exe);                         // ImTextureID, 0 if none
 bool PlatformListDir(const std::string& dir, std::vector<BrowserItem>& out);       // folders and files, unsorted
 std::vector<BrowserItem> PlatformDrives();                                          // C:\, D:\ ... with labels in name

@@ -47,6 +47,8 @@ std::vector<std::string> PlatformListFiles(const std::string&, const char*, int)
 bool PlatformLaunch(const std::string&, unsigned long& pid, std::string&) { pid = 4120; return true; }
 std::string PlatformProcessPath(unsigned long) { return ""; }
 unsigned long long PlatformExeIcon(const std::string&) { return 0; }
+bool PlatformLaunchExited(unsigned long, unsigned long&) { return false; }
+void PlatformLog(const std::string&) {}
 bool PlatformListDir(const std::string& dir, std::vector<BrowserItem>& out) {
     out = {{"Hollow Knight", dir + "\\Hollow Knight", "", true, 0}, {"Portable", dir + "\\Portable", "", true, 0},
            {"TestGame.exe", dir + "\\TestGame.exe", "", false, 210000}, {"setup.exe", dir + "\\setup.exe", "", false, 3500000}, {"notes.txt", dir + "\\notes.txt", "", false, 100}};
@@ -417,6 +419,8 @@ int main(int argc, char** argv) {
     g_mini = false;
     W = H = (int)(60 * scale);
     frames(true, "7-bubble");
+    app.squareBubble = true;
+    frames(true, "7b-bubble-square");
     // no table / not attached
     static App empty;
     (void)empty;

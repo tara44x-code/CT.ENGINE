@@ -50,6 +50,11 @@ static bool g_shotMode = false;
 static bool g_panelFocused = false;
 // bubble dragging
 static bool g_drag = false, g_dragMoved = false;
+static DWORD g_dragStartTick = 0;
+static bool g_msgSawPress = false;   // the bubble got a real mouse message for this press
+static HWND g_gameWnd = nullptr;     // the window that had focus before the mini panel took it
+static HANDLE g_launchProc = nullptr;
+static unsigned long g_launchPid = 0;
 static POINT g_dragStart = {}, g_winStart = {};
 // logo pixels (decoded once, uploaded to whichever renderer runs)
 static std::vector<BYTE> g_logoPx;
@@ -253,7 +258,9 @@ bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string& err
     }
     pid = pi.dwProcessId;
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    if (g_launchProc) CloseHandle(g_launchProc);
+    g_launchProc = pi.hProcess;  // kept to read the exit code if the game closes itself
+    g_launchPid = pid;
     Log("started %s pid %lu", exe.c_str(), pid);
     return true;
 }
@@ -270,6 +277,17 @@ std::string PlatformProcessPath(unsigned long pid) {
 }
 
 void PlatformSleep(int ms) { Sleep((DWORD)ms); }
+
+bool PlatformLaunchExited(unsigned long pid, unsigned long& exitCode) {
+    if (!g_launchProc || pid != g_launchPid) return false;
+    DWORD c = 0;
+    if (!GetExitCodeProcess(g_launchProc, &c) || c == STILL_ACTIVE) return false;
+    exitCode = c;
+    return true;
+}
+
+void Log(const char* fmt, ...);
+void PlatformLog(const std::string& line) { Log("%s", line.c_str()); }
 
 bool PlatformListDir(const std::string& dir, std::vector<BrowserItem>& out) {
     std::wstring d = ToWide(dir);
@@ -531,6 +549,11 @@ static void Clamp(int& x, int& y, int w, int h) {
 }
 
 static void SetMode(Mode m) {
+    Mode was = g_mode;
+    if (m == Mode::Mini && was != Mode::Mini) {
+        HWND fg = GetForegroundWindow();
+        g_gameWnd = fg && fg != g_hwnd ? fg : nullptr;
+    }
     if (g_mode != Mode::Hidden) SaveCurrentPos();
     g_mode = m;
     g_app.captureTarget = -2;
@@ -560,14 +583,20 @@ static void SetMode(Mode m) {
         SetWindowRgn(g_hwnd, CreateEllipticRgn(0, 0, s + 1, s + 1), FALSE);
         SetWindowPos(g_hwnd, HWND_TOPMOST, x, y, s, s, SWP_FRAMECHANGED | SWP_NOACTIVATE | (g_bubbleHidden ? 0 : SWP_SHOWWINDOW));
         Log("bubble %d at %d,%d", s, x, y);
+        if (was == Mode::Mini && g_gameWnd && IsWindow(g_gameWnd)) SetForegroundWindow(g_gameWnd);  // give the game its focus back
     } else if (m == Mode::Mini) {
         int w = MiniW(), h = MiniH(), x, y;
         PlaceMini(x, y, w, h);
         Clamp(x, y, w, h);
-        SetWindowLongPtrW(g_hwnd, GWL_EXSTYLE, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE);
+        bool focus = g_app.settings.focusMini;
+        SetWindowLongPtrW(g_hwnd, GWL_EXSTYLE, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (focus ? 0 : WS_EX_NOACTIVATE));
         SetWindowRgn(g_hwnd, CreateRoundRectRgn(0, 0, w + 1, h + 1, (int)(36 * g_app.scale), (int)(36 * g_app.scale)), FALSE);
-        SetWindowPos(g_hwnd, HWND_TOPMOST, x, y, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        Log("mini panel %dx%d at %d,%d", w, h, x, y);
+        SetWindowPos(g_hwnd, HWND_TOPMOST, x, y, w, h, SWP_FRAMECHANGED | SWP_SHOWWINDOW | (focus ? 0 : SWP_NOACTIVATE));
+        if (focus) {  // a fullscreen game holds the mouse; taking focus lets taps reach the panel
+            SetForegroundWindow(g_hwnd);
+            SetActiveWindow(g_hwnd);
+        }
+        Log("mini panel %dx%d at %d,%d (focus %d)", w, h, x, y, focus ? 1 : 0);
     }
     g_app.settingsDirty = true;
 }
@@ -634,6 +663,35 @@ static void PollUnregistered() {
         b.down = now;
         if (fire) { Binding copy = b; Trigger(copy); return; }  // Trigger may rebuild the list
     }
+}
+
+// A fullscreen game can hold the mouse so the bubble never gets mouse messages. Watch the button and
+// the cursor ourselves: a short press on the bubble that no message reported is still a tap.
+static void PollBubbleTap() {
+    static bool wasDown = false, pressOnBubble = false;
+    static POINT start = {};
+    static DWORD startTick = 0;
+    bool down = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+    POINT c;
+    GetCursorPos(&c);
+    RECT r;
+    bool inside = g_mode == Mode::Bubble && !g_bubbleHidden && GetWindowRect(g_hwnd, &r) && PtInRect(&r, c);
+    if (down && !wasDown) {
+        pressOnBubble = inside;
+        start = c;
+        startTick = GetTickCount();
+        g_msgSawPress = false;
+    }
+    if (!down && wasDown && pressOnBubble) {
+        pressOnBubble = false;
+        int tol = std::max(14, BubbleSize() / 4);
+        bool tap = abs(c.x - start.x) <= tol && abs(c.y - start.y) <= tol && GetTickCount() - startTick < 800;
+        if (tap && !g_msgSawPress && !g_drag && g_mode == Mode::Bubble) {
+            Log("bubble tap seen by polling (the game holds the mouse)");
+            SetMode(Mode::Mini);
+        }
+    }
+    wasDown = down;
 }
 
 // ---- tray icon and menu -----------------------------------------------------------------------
@@ -739,12 +797,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             break;
         case WM_MOUSEACTIVATE:
-            if (g_mode == Mode::Bubble || g_mode == Mode::Mini) return MA_NOACTIVATE;  // never steal focus from the game
+            if (g_mode == Mode::Bubble) return MA_NOACTIVATE;  // never steal focus from the game
+            if (g_mode == Mode::Mini) return g_app.settings.focusMini ? MA_ACTIVATE : MA_NOACTIVATE;
             break;
         case WM_LBUTTONDOWN:
             if (g_mode == Mode::Bubble) {
                 SetCapture(hwnd);
                 g_drag = true;
+                g_msgSawPress = true;
+                g_dragStartTick = GetTickCount();
                 g_dragMoved = false;
                 GetCursorPos(&g_dragStart);
                 RECT r;
@@ -758,7 +819,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 POINT p;
                 GetCursorPos(&p);
                 int dx = p.x - g_dragStart.x, dy = p.y - g_dragStart.y;
-                if (abs(dx) > 6 || abs(dy) > 6) g_dragMoved = true;
+                int tol = std::max(14, BubbleSize() / 4);  // fingers wobble: small moves still count as a tap
+                if (abs(dx) > tol || abs(dy) > tol) g_dragMoved = true;
                 if (g_dragMoved) SetWindowPos(hwnd, HWND_TOPMOST, g_winStart.x + dx, g_winStart.y + dy, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
                 return 0;
             }
@@ -995,6 +1057,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
         return 1;
     }
     g_app.rendererName = RenderName();
+    g_app.squareBubble = RunningUnderWine();  // Winlator's X server ignores window shapes
     Log("drawing with %s", RenderName());
     ImGui_ImplWin32_Init(g_hwnd);
     g_dpi = ImGui_ImplWin32_GetDpiScaleForHwnd(g_hwnd);
@@ -1046,6 +1109,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
         double now = PlatformTime();
         if (now - lastTick >= 0.1) { g_app.Tick(); lastTick = now; }
         PollUnregistered();
+        PollBubbleTap();
         if (g_app.updater.GetState() != lastUpd) {
             lastUpd = g_app.updater.GetState();
             if (lastUpd == Updater::NewVersion) g_app.Toast(std::string(g_app.settings.arabic ? "يوجد تحديث جديد " : "Update available ") + g_app.updater.Latest());

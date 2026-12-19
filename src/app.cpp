@@ -151,6 +151,24 @@ void App::Tick() {
             unsigned long pid = FindProcessByName(table.processHint);  // the table names the real game exe
             if (pid && pid != proc.Pid()) AttachPid(pid, err);
         }
+        unsigned long code = 0;
+        if (!launchExitReported && !proc.Attached() && launchedPid && now - launchTime > 4.0 && PlatformLaunchExited(launchedPid, code)) {
+            // the game we started is gone and nothing from its folder replaced it
+            bool replaced = false;
+            for (auto& p : ListProcesses()) {
+                std::string path = LowerAsciiCopy(PlatformProcessPath(p.pid));
+                replaced |= !path.empty() && path.compare(0, launchDir.size(), launchDir) == 0;
+            }
+            if (!replaced) {
+                launchExitReported = true;
+                char b[96];
+                snprintf(b, sizeof(b), "launched game closed by itself, exit code %lu (0x%lX)", code, code);
+                PlatformLog(b);
+                Toast(settings.arabic ? "اللعبة انسدت بعد التشغيل. شغّلها من GameHub أو Winlator واختارها من البرامج الشغالة"
+                                      : "The game closed right after starting. Start it from GameHub or Winlator, then pick it from running programs");
+                toastUntil = PlatformTime() + 9.0;
+            }
+        }
         if (!proc.Attached() && !launchDir.empty() && now - lastAutoAttach_ > 1.0) {
             lastAutoAttach_ = now;
             unsigned long best = 0;
@@ -368,6 +386,7 @@ bool App::LaunchGame(const std::string& exePath, std::string& err) {
     unsigned long pid = 0;
     if (!PlatformLaunch(exePath, pid, err)) return false;
     launchedPid = pid;
+    launchExitReported = false;
     launchDir = LowerAsciiCopy(DirName(exePath));
     launchTime = PlatformTime();
     lastAutoAttach_ = launchTime;

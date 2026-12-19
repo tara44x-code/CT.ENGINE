@@ -129,7 +129,12 @@ ImVec2 G(ImVec2 o, float s, float x, float y) { return ImVec2(o.x + x * s / 24.0
 
 void IconBolt(ImDrawList* dl, ImVec2 o, float s, ImU32 c, bool fill) {
     ImVec2 pts[6] = {G(o, s, 13, 2), G(o, s, 3, 14), G(o, s, 12, 14), G(o, s, 11, 22), G(o, s, 21, 10), G(o, s, 12, 10)};
-    if (fill) dl->AddConcavePolyFilled(pts, 6, c);
+    if (fill) {  // two convex halves: the concave fill left a notch in the bolt
+        ImVec2 top[4] = {G(o, s, 13, 2), G(o, s, 3, 14), G(o, s, 12.4f, 14), G(o, s, 12.6f, 10)};
+        ImVec2 bot[4] = {G(o, s, 11.6f, 10), G(o, s, 21, 10), G(o, s, 11, 22), G(o, s, 12.4f, 14)};
+        dl->AddConvexPolyFilled(top, 4, c);
+        dl->AddConvexPolyFilled(bot, 4, c);
+    }
     else dl->AddPolyline(pts, 6, c, ImDrawFlags_Closed, Sc(2));
 }
 void IconSearch(ImDrawList* dl, ImVec2 o, float s, ImU32 c) {
@@ -903,7 +908,7 @@ void DrawSettingsScreen(float W, float H) {
     // toggles
     {
         float rowH = Sc(46);
-        float h = rowH * 7 + Sc(12);
+        float h = rowH * 8 + Sc(12);
         Lane in = section(h);
         float yy = y + Sc(6);
         if (SettingToggleRow(dl, in, yy, "##au", A->Tr("تحديث تلقائي", "Check updates automatically"), &s.autoUpdate)) A->settingsDirty = true;
@@ -916,6 +921,8 @@ void DrawSettingsScreen(float W, float H) {
         if (SettingToggleRow(dl, in, yy, "##nt", A->Tr("إشعار عند كل تفعيل", "Notify on every toggle"), &s.notify)) A->settingsDirty = true;
         yy += rowH;
         if (SettingToggleRow(dl, in, yy, "##tp", A->Tr("اللوحة فوق كل النوافذ", "Panel always on top"), &s.panelTopmost)) A->settingsDirty = true;
+        yy += rowH;
+        if (SettingToggleRow(dl, in, yy, "##fm", A->Tr("اللوحة الصغيرة تستلم اللمس (Winlator)", "Mini panel takes touch (Winlator)"), &s.focusMini)) A->settingsDirty = true;
         yy += rowH;
         if (SettingToggleRow(dl, in, yy, "##fb", A->Tr("متصفح ملفات CT.ENGINE", "CT.ENGINE file browser"), &s.builtinBrowser)) A->settingsDirty = true;
         yy += rowH;
@@ -1234,8 +1241,14 @@ void UiDrawBubble(App& a) {
     ImVec2 c(W / 2, H / 2);
     float r = std::min(W, H) / 2;
     unsigned acc = Accent();
-    dl->AddCircleFilled(c, r, Hex(0x07080F), 64);
-    for (int k = 0; k < 6; k++) dl->AddCircle(c, r - 2 - k * 1.6f, Hex(acc, 150 - k * 24), 64, 2.0f);
+    if (a.squareBubble) {  // no round window shape here: a rounded square that fills the window
+        float rr = r * 0.45f;
+        dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), Hex(0x07080F));
+        for (int k = 0; k < 5; k++) dl->AddRect(ImVec2(2 + k * 1.6f, 2 + k * 1.6f), ImVec2(W - 2 - k * 1.6f, H - 2 - k * 1.6f), Hex(acc, 150 - k * 28), rr, 0, 2.0f);
+    } else {
+        dl->AddCircleFilled(c, r, Hex(0x07080F), 64);
+        for (int k = 0; k < 6; k++) dl->AddCircle(c, r - 2 - k * 1.6f, Hex(acc, 150 - k * 24), 64, 2.0f);
+    }
     float is = r * 0.95f;
     IconBolt(dl, ImVec2(c.x - is / 2, c.y - is / 2), is, Hex(acc), true);
     int n = a.ActiveCount();

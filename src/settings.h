@@ -19,7 +19,8 @@ struct Settings {
     bool arabic = true;
     bool showTray = true;     // icon next to the clock (Windows only; Android has no tray)
     int renderer = 0;         // 0 auto (OpenGL under Wine/Winlator, DirectX 11 on Windows), 1 DirectX 11, 2 OpenGL
-    bool builtinBrowser = true;  // CT.ENGINE's own file browser (Windows' dialogs are unreliable inside Winlator)
+    bool builtinBrowser = true;
+    bool focusMini = true;       // the mini panel takes touch/mouse focus and gives it back to the game (Winlator)  // CT.ENGINE's own file browser (Windows' dialogs are unreliable inside Winlator)
     std::string lastBrowseDir;
     int toggleVk = 0x2D;      // key that opens/closes the panel (default Insert)
     int toggleMods = 0;       // 1 Alt, 2 Ctrl, 4 Shift
