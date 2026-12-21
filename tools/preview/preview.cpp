@@ -426,6 +426,7 @@ int main(int argc, char** argv) {
     app.trainer.keys[0].autoPress = true;
     app.trainer.keys[1].name = "ذخيرة لا نهائية";
     app.screen = Screen::Cheats;
+    app.StartTrainerSequence(38);
     frames(false, "12-trainer");
     app.OpenKeyPicker(-101);
     frames(false, "12d-key-picker");
@@ -478,6 +479,12 @@ int main(int argc, char** argv) {
     g_mini = false;
     W = H = (int)(60 * scale);
     frames(true, "7-bubble");
+    app.trainer.keys = {TrainerKey{"x", 0x61, 0, true}};
+    app.StartTrainerSequence(42);
+    app.squareBubble = true;
+    frames(true, "7c-bubble-countdown");
+    app.squareBubble = false;
+    app.seq = App::Seq::Idle;
     app.squareBubble = true;
     frames(true, "7b-bubble-square");
     // no table / not attached

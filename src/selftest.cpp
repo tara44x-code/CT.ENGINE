@@ -206,6 +206,33 @@ int RunLaunchTest(App& a, const std::wstring& exePath, const std::wstring& logPa
         Log("  ammo before=%d after=%d sent=%d", before, after, sent ? 1 : 0);
         if (sent) Expect(after == before + 10, "trainer key press reaches the game (Num1 = +10 ammo)");
         else Log("WARN  SendInput refused here (no input desktop); key test skipped");
+
+        // timed sequence: wait, then each "auto" key exactly once; keys without "auto" are never pressed
+        if (sent) {
+            a.trainer = Trainer();
+            a.trainer.path = exe;  // TestGame plays the trainer here: it is running and reacts to Num1
+            a.trainer.autoStart = false;
+            TrainerKey k1;
+            k1.name = "Ammo +10";
+            k1.vk = 0x61;
+            k1.autoPress = true;
+            TrainerKey k2 = k1;
+            k2.name = "Manual only";
+            k2.autoPress = false;
+            a.trainer.keys = {k1, k2};
+            a.settings.trainerGap = 1;
+            int base = atoi(a.rt[(size_t)ammo].current.c_str());
+            a.StartTrainerSequence(2.0);
+            Expect(a.seq == App::Seq::Waiting && a.TrainerSequenceCountdown() >= 1, "sequence waits before pressing");
+            Ticks(a, 10);  // 1 s: still waiting
+            Expect(atoi(a.rt[(size_t)ammo].current.c_str()) == base, "nothing pressed during the wait");
+            for (int i = 0; i < 80 && a.seq != App::Seq::Done; i++) Ticks(a, 1);
+            Ticks(a, 30);  // 3 s more: a second press would show up here
+            int got = atoi(a.rt[(size_t)ammo].current.c_str());
+            Log("  sequence: state=%d done=%zu/%zu ammo %d -> %d", (int)a.seq, a.seqDone, a.seqTotal, base, got);
+            Expect(a.seq == App::Seq::Done && a.seqDone == 1 && a.seqTotal == 1, "sequence pressed only the auto key");
+            Expect(got == base + 10, "each auto key pressed exactly once (+10 ammo, not +20)");
+        }
     }
     Expect(!a.settings.library.empty() && LowerAsciiCopy(a.settings.library[0].path) == LowerAsciiCopy(exe) &&
                LowerAsciiCopy(BaseName(a.settings.library[0].ct)) == "testgame.ct",

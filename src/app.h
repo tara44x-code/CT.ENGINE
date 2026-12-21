@@ -53,8 +53,14 @@ struct App {
     Trainer trainer;
     std::string trainerGame;       // whose trainer is loaded ("" = global)
     double trainerStartAt = -1;    // start it this many seconds after the game
-    double trainerAutoAt = -1;     // press the auto keys at this time
-    bool trainerAutoDone = false;  // switch the entry on after its value is saved (armed before the game starts)
+    // the timed sequence: after the game starts, wait, then press each "auto" key once, one at a time
+    enum class Seq { Idle, Waiting, Pressing, Done, Stopped };
+    Seq seq = Seq::Idle;
+    double seqStartAt = 0, seqNextAt = 0;
+    std::vector<size_t> seqKeys;   // trainer key indexes still to press, in order
+    size_t seqDone = 0, seqTotal = 0;
+    bool seqWaitingTrainer = false;
+    unsigned long seqPid = 0;      // the game this sequence ran for (never twice for the same game)
     bool announceApplied = false;  // say once how many armed cheats were applied after attaching
     char editBuf[64] = {0};
 
@@ -127,6 +133,12 @@ struct App {
     void AddTrainerKey();
     void RemoveTrainerKey(size_t i);
     void RemoveTrainer();
+    void StartTrainerSequence(double delaySeconds);  // from now
+    void TrainerSequenceNow();                       // skip the wait
+    void StopTrainerSequence();
+    void TickTrainerSequence(double now);
+    std::string TrainerSequenceStatus();             // "" when nothing is going on
+    int TrainerSequenceCountdown();                  // seconds left before the first press, -1 if not waiting
     int ArmedCount() const;
     bool SetEntryValue(size_t i, const std::string& text);
     void AddScanResult(uint64_t addr);

@@ -110,6 +110,10 @@ bool App::AttachPid(unsigned long pid, std::string& err) {
     }
     ResolveAll();
     LoadTrainerForGame();
+    if (!trainer.path.empty() && seqPid != proc.Pid() && (seq == Seq::Idle || seq == Seq::Done || seq == Seq::Stopped) && PlatformTime() - launchTime > 90.0) {
+        StartTrainerSequence(settings.trainerDelay);  // game started outside CT.ENGINE: count from now
+        seqPid = proc.Pid();
+    }
     Toast(std::string(settings.arabic ? "تم الاتصال: " : "Attached: ") + proc.Exe());
     return true;
 }
@@ -146,18 +150,7 @@ void App::ResolveAll() {
 void App::Tick() {
     double now = PlatformTime();
     if (trainerStartAt > 0 && now >= trainerStartAt) { trainerStartAt = -1; StartTrainer(); }
-    if (trainerAutoAt > 0 && now >= trainerAutoAt && !trainerAutoDone) {  // press the keys marked "auto"
-        trainerAutoDone = true;
-        trainerAutoAt = -1;
-        int n = 0;
-        for (size_t i = 0; i < trainer.keys.size(); i++)
-            if (trainer.keys[i].autoPress && trainer.keys[i].vk) { PlatformSendKey(trainer.keys[i].vk, trainer.keys[i].mods); PlatformSleep(120); n++; }
-        if (n) {
-            char b[96];
-            snprintf(b, sizeof(b), settings.arabic ? "التراينر: تفعّلت %d تلقائياً" : "Trainer: %d switched on automatically", n);
-            Toast(b);
-        }
-    }
+    TickTrainerSequence(now);
     bool watching = now - launchTime < 90.0;  // just launched: follow launchers to the real game
     if (proc.Attached() && !proc.Alive()) {
         proc.Detach();  // cheats stay armed for the next start
@@ -475,6 +468,7 @@ bool App::LaunchGame(const std::string& exePath, std::string& err) {
     LibraryTouch(exePath, tableLoaded ? table.path : std::string());
     LoadTrainerForGame();
     if (!trainer.path.empty() && trainer.autoStart) trainerStartAt = PlatformTime() + 3.0;  // a moment after the game
+    if (!trainer.path.empty()) { StartTrainerSequence(settings.trainerDelay); seqPid = proc.Pid(); }
     GoTo(Screen::Cheats);
     std::string name = BaseName(exePath);
     Toast(std::string(ar ? "تم تشغيل " : "Started ") + name + (tableLoaded ? "" : (ar ? "  ·  استدعِ ملف CT" : "  ·  load a CT file")));
@@ -824,8 +818,6 @@ void App::StartTrainer() {
     unsigned long pid = 0;
     std::string err;
     if (PlatformLaunch(trainer.path, pid, err)) {
-        trainerAutoDone = false;
-        trainerAutoAt = PlatformTime() + 12.0;  // the trainer finds the game, then the auto keys are pressed
         Toast(std::string(settings.arabic ? "تم تشغيل التراينر: " : "Trainer started: ") + BaseName(trainer.path));
     } else {
         Toast(err);
@@ -893,4 +885,105 @@ void App::RemoveTrainer() {
     trainer = Trainer();
     SaveTrainer();
     Toast(settings.arabic ? "تم حذف التراينر" : "Trainer removed");
+}
+
+// ---- timed trainer sequence -------------------------------------------------------------------
+// Trainer keys switch a cheat on AND off with the same key, so every key is pressed exactly once.
+void App::StartTrainerSequence(double delaySeconds) {
+    seqKeys.clear();
+    for (size_t i = 0; i < trainer.keys.size(); i++)
+        if (trainer.keys[i].autoPress && trainer.keys[i].vk) seqKeys.push_back(i);
+    seqTotal = seqKeys.size();
+    seqDone = 0;
+    seqWaitingTrainer = false;
+    if (seqKeys.empty()) { seq = Seq::Idle; return; }
+    seq = Seq::Waiting;
+    seqStartAt = PlatformTime() + delaySeconds;
+    char b[128];
+    snprintf(b, sizeof(b), "trainer sequence: %zu keys in %.0f s, every %d s", seqTotal, delaySeconds, settings.trainerGap);
+    PlatformLog(b);
+}
+
+void App::TrainerSequenceNow() {
+    if (seq == Seq::Waiting) seqStartAt = PlatformTime();
+    else if (seq != Seq::Pressing) { StartTrainerSequence(0); seqPid = proc.Pid(); }
+}
+
+void App::StopTrainerSequence() {
+    if (seq == Seq::Waiting || seq == Seq::Pressing) {
+        seq = Seq::Stopped;
+        PlatformLog("trainer sequence stopped by the user");
+        Toast(settings.arabic ? "توقف التفعيل التلقائي" : "Auto presses stopped");
+    }
+}
+
+void App::TickTrainerSequence(double now) {
+    if (seq == Seq::Waiting && now >= seqStartAt) {
+        seq = Seq::Pressing;
+        seqNextAt = now;
+    }
+    if (seq != Seq::Pressing || now < seqNextAt) return;
+    // never press while the trainer is not running: the keys would go to the game itself
+    if (!TrainerRunning()) {
+        if (!seqWaitingTrainer) {
+            seqWaitingTrainer = true;
+            PlatformLog("trainer sequence: waiting for the trainer to run");
+            if (trainer.autoStart && trainerStartAt < 0) StartTrainer();
+        }
+        seqNextAt = now + 2.0;
+        return;
+    }
+    if (seqWaitingTrainer) {  // it just came up: give it a moment to find the game
+        seqWaitingTrainer = false;
+        seqNextAt = now + 3.0;
+        return;
+    }
+    if (seqKeys.empty()) { seq = Seq::Done; return; }
+    size_t i = seqKeys.front();
+    seqKeys.erase(seqKeys.begin());
+    if (i < trainer.keys.size()) {
+        const TrainerKey& k = trainer.keys[i];
+        PlatformSendKey(k.vk, k.mods);
+        seqDone++;
+        char b[200];
+        snprintf(b, sizeof(b), "trainer sequence: pressed %s (%s) %zu/%zu", HotkeyName(k.vk, k.mods).c_str(), k.name.c_str(), seqDone, seqTotal);
+        PlatformLog(b);
+        std::string t = std::string(settings.arabic ? "تفعيل " : "On ") + std::to_string(seqDone) + "/" + std::to_string(seqTotal) + "  ·  " + k.name;
+        Toast(t);
+    }
+    if (seqKeys.empty()) {
+        seq = Seq::Done;
+        char b[96];
+        snprintf(b, sizeof(b), settings.arabic ? "التراينر: تفعّلت %zu تلقائياً" : "Trainer: %zu switched on automatically", seqDone);
+        Toast(b);
+    } else {
+        seqNextAt = now + settings.trainerGap;
+    }
+}
+
+int App::TrainerSequenceCountdown() {
+    if (seq != Seq::Waiting) return -1;
+    double left = seqStartAt - PlatformTime();
+    return left < 0 ? 0 : (int)(left + 0.999);
+}
+
+std::string App::TrainerSequenceStatus() {
+    bool ar = settings.arabic;
+    char b[128];
+    switch (seq) {
+        case Seq::Waiting:
+            snprintf(b, sizeof(b), ar ? "التفعيل التلقائي بعد %d ثانية" : "Auto presses in %d s", TrainerSequenceCountdown());
+            return b;
+        case Seq::Pressing:
+            if (seqWaitingTrainer) return ar ? "ينتظر التراينر يشتغل" : "Waiting for the trainer";
+            snprintf(b, sizeof(b), ar ? "تفعّل %zu من %zu" : "%zu of %zu on", seqDone, seqTotal);
+            return b;
+        case Seq::Done:
+            snprintf(b, sizeof(b), ar ? "تفعّلت %zu تلقائياً" : "%zu switched on", seqDone);
+            return b;
+        case Seq::Stopped:
+            return ar ? "التفعيل التلقائي متوقف" : "Auto presses stopped";
+        default:
+            return std::string();
+    }
 }

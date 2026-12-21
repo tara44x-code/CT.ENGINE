@@ -37,6 +37,10 @@ void Settings::Load() {
     showTray = GetInt(L"show_tray", RunningUnderWine() ? 0 : 1) != 0;
     builtinBrowser = GetInt(L"builtin_browser", RunningUnderWine() ? 1 : 0) != 0;
     focusMini = GetInt(L"focus_mini", RunningUnderWine() ? 1 : 0) != 0;
+    trainerDelay = GetInt(L"trainer_delay", 50);
+    if (trainerDelay < 10 || trainerDelay > 180) trainerDelay = 50;
+    trainerGap = GetInt(L"trainer_gap", 5);
+    if (trainerGap < 1 || trainerGap > 15) trainerGap = 5;
     lastBrowseDir = GetStr(L"settings", L"last_browse_dir");
     renderer = GetInt(L"renderer", 0);
     if (renderer < 0 || renderer > 2) renderer = 0;
@@ -72,6 +76,8 @@ void Settings::Save() const {
     PutInt(L"renderer", renderer);
     PutInt(L"builtin_browser", builtinBrowser);
     PutInt(L"focus_mini", focusMini);
+    PutInt(L"trainer_delay", trainerDelay);
+    PutInt(L"trainer_gap", trainerGap);
     PutStr(L"settings", L"last_browse_dir", lastBrowseDir);
     PutInt(L"toggle_vk", toggleVk);
     PutInt(L"toggle_mods", toggleMods);

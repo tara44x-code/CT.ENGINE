@@ -380,7 +380,10 @@ void DrawTrainerCard(float W, float y) {
     TextStart(dl, ln, tx, y + Sc(9), A->fontBold, 14, kText, A->Vis(Fit(BaseName(A->trainer.path), A->fontBold, 14, maxw)));
     char b[96];
     snprintf(b, sizeof(b), ar ? "%zu أزرار  ·  %s" : "%zu keys  ·  %s", A->trainer.keys.size(), running ? (ar ? "شغال" : "running") : (ar ? "مو شغال" : "not running"));
-    TextStart(dl, ln, tx, y + Sc(31), A->fontRegular, 11.5f, running ? kGreen : kMuted, A->Vis(b));
+    std::string st = A->TrainerSequenceStatus();
+    bool active = A->seq == App::Seq::Waiting || A->seq == App::Seq::Pressing;
+    TextStart(dl, ln, tx, y + Sc(31), A->fontRegular, 11.5f, active ? 0xFFC857 : running ? kGreen : kMuted,
+              A->Vis(Fit(active ? st : std::string(b), A->fontRegular, 11.5f, maxw)));
     if (IconButton("##trdel", ImVec2(ln.End(0, Sc(32)), y + Sc(13)), Sc(32), IconX)) A->RemoveTrainer();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", A->Tr("حذف التراينر", "Remove the trainer"));
     if (Button("##trrun", ImVec2(ln.End(Sc(40), bw), y + Sc(12)), ImVec2(bw, Sc(34)), running ? A->Tr("شغال", "Running") : A->Tr("تشغيل", "Start"), running ? 1 : 0, !running))
@@ -460,6 +463,29 @@ void DrawTrainerKeys(ImDrawList* dl, float cw, bool rtl) {
         ImGui::Dummy(ImVec2(cw, rh + Sc(6)));
     }
     (void)removeAt;
+    // the timed sequence: status + press now / stop
+    {
+        ImVec2 sp = ImGui::GetCursorScreenPos();
+        Lane sl{sp.x, sp.x + cw, rtl};
+        float h2 = (cw - Sc(8)) / 2;
+        bool active = A->seq == App::Seq::Waiting || A->seq == App::Seq::Pressing;
+        int autoCount = 0;
+        for (auto& k : A->trainer.keys) autoCount += k.autoPress && k.vk ? 1 : 0;
+        std::string st = A->TrainerSequenceStatus();
+        if (st.empty()) {
+            char b[160];
+            snprintf(b, sizeof(b), ar ? "%d أزرار تلقائية: بعد %d ثانية من تشغيل اللعبة، وحدة كل %d ثواني" : "%d auto keys: %d s after the game starts, one every %d s", autoCount,
+                     A->settings.trainerDelay, A->settings.trainerGap);
+            st = b;
+        }
+        TextStart(dl, sl, 0, sp.y, A->fontBold, 12.5f, 0xFFC857, A->Vis(Fit(st, A->fontBold, 12.5f, cw)));
+        if (Button("##seqnow", ImVec2(sl.Start(0, h2), sp.y + Sc(24)), ImVec2(h2, Sc(34)), A->Tr("فعّل التلقائي الحين", "Press auto keys now"), 0,
+                   autoCount > 0 && A->seq != App::Seq::Pressing))
+            A->TrainerSequenceNow();
+        if (Button("##seqstop", ImVec2(sl.Start(h2 + Sc(8), h2), sp.y + Sc(24)), ImVec2(h2, Sc(34)), A->Tr("إيقاف", "Stop"), 2, active)) A->StopTrainerSequence();
+        ImGui::SetCursorScreenPos(sp);
+        ImGui::Dummy(ImVec2(cw, Sc(68)));
+    }
     // footer: add a key, templates, start with the game
     ImVec2 fp = ImGui::GetCursorScreenPos();
     float half = (cw - Sc(8)) / 2;
@@ -1131,6 +1157,24 @@ void DrawSettingsScreen(float W, float H) {
                              A->fontRegular, 11.5f, in.Width())));
         y += h + Sc(12);
     }
+    // trainer auto presses
+    {
+        float h = Sc(170);
+        Lane in = section(h);
+        TextStart(dl, in, 0, y + Sc(12), A->fontBold, 13, kMuted, A->Tr("التفعيل التلقائي للتراينر", "Trainer auto presses"));
+        char b[96];
+        snprintf(b, sizeof(b), s.arabic ? "الانتظار بعد تشغيل اللعبة: %d ثانية" : "Wait after the game starts: %d s", s.trainerDelay);
+        TextStart(dl, in, 0, y + Sc(38), A->fontBold, 13.5f, kText, A->Vis(b));
+        ImGui::SetCursorScreenPos(ImVec2(in.l, y + Sc(60)));
+        ImGui::SetNextItemWidth(in.Width());
+        if (ImGui::SliderInt("##tdelay", &s.trainerDelay, 10, 180, "%d s")) A->settingsDirty = true;
+        snprintf(b, sizeof(b), s.arabic ? "بين كل تفعيل والثاني: %d ثواني" : "Between two presses: %d s", s.trainerGap);
+        TextStart(dl, in, 0, y + Sc(102), A->fontBold, 13.5f, kText, A->Vis(b));
+        ImGui::SetCursorScreenPos(ImVec2(in.l, y + Sc(124)));
+        ImGui::SetNextItemWidth(in.Width());
+        if (ImGui::SliderInt("##tgap", &s.trainerGap, 1, 15, "%d s")) A->settingsDirty = true;
+        y += h + Sc(12);
+    }
     // problem check
     {
         float h = Sc(96);
@@ -1543,6 +1587,18 @@ void UiDrawBubble(App& a) {
         dl->AddText(a.fontBold, br * 1.3f, ImVec2(bc.x - ts.x / 2, bc.y - ts.y / 2), IM_COL32_WHITE, b);
     }
     if (!a.proc.Attached()) dl->AddCircleFilled(ImVec2(c.x - r * 0.52f, c.y + r * 0.52f), std::max(4.0f, r * 0.13f), Hex(kRed));
+    int cd = a.TrainerSequenceCountdown();
+    bool pressing = a.seq == App::Seq::Pressing;
+    if (cd >= 0 || pressing) {  // trainer auto presses: seconds left, or "k/n" while pressing
+        char b[16];
+        if (cd >= 0) snprintf(b, sizeof(b), "%d", cd);
+        else snprintf(b, sizeof(b), "%zu/%zu", a.seqDone, a.seqTotal);
+        float fs = std::max(9.0f, r * 0.42f);
+        ImVec2 ts = TextSize(a.fontBold, fs, b);
+        ImVec2 bp(c.x - ts.x / 2 - 3, c.y + r * 0.55f - ts.y / 2 - 1);
+        dl->AddRectFilled(bp, ImVec2(bp.x + ts.x + 6, bp.y + ts.y + 2), Hex(0x07080F, 220), 4);
+        dl->AddText(a.fontBold, fs, ImVec2(bp.x + 3, bp.y + 1), Hex(0xFFC857), b);
+    }
     ImGui::End();
 }
 
@@ -1654,6 +1710,20 @@ void UiDrawMini(App& a) {
         ImVec2 hp = ImGui::GetCursorScreenPos();
         TextStart(cdl, Lane{hp.x + Sc(4), hp.x + cw - Sc(4), rtl}, Sc(4), hp.y + Sc(5), a.fontBold, 12.5f, 0xFFC857, a.Tr("التراينر", "Trainer"));
         ImGui::Dummy(ImVec2(cw, Sc(28)));
+        std::string st = a.TrainerSequenceStatus();
+        if (!st.empty()) {
+            ImVec2 sp = ImGui::GetCursorScreenPos();
+            Lane sl{sp.x + Sc(4), sp.x + cw - Sc(4), rtl};
+            bool active = a.seq == App::Seq::Waiting || a.seq == App::Seq::Pressing;
+            float bw = Sc(64);
+            TextStart(cdl, sl, 0, sp.y + Sc(7), a.fontRegular, 12, kText, a.Vis(Fit(st, a.fontRegular, 12, sl.Width() - (active ? 2 * bw + Sc(12) : 0))));
+            if (active) {
+                if (Button("##mseqstop", ImVec2(sl.End(0, bw), sp.y), ImVec2(bw, Sc(30)), a.Tr("إيقاف", "Stop"), 2)) a.StopTrainerSequence();
+                if (a.seq == App::Seq::Waiting && Button("##mseqnow", ImVec2(sl.End(bw + Sc(6), bw), sp.y), ImVec2(bw, Sc(30)), a.Tr("الحين", "Now"))) a.TrainerSequenceNow();
+            }
+            ImGui::SetCursorScreenPos(sp);
+            ImGui::Dummy(ImVec2(cw, Sc(38)));
+        }
         for (size_t i = 0; i < a.trainer.keys.size(); i++) {
             const TrainerKey& k = a.trainer.keys[i];
             ImVec2 rp = ImGui::GetCursorScreenPos();
