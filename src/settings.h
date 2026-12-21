@@ -12,12 +12,15 @@ struct TrainerKey {
     std::string name;
     int vk = 0, mods = 0;  // the key the trainer listens to
     bool autoPress = false;  // pressed by itself after the game starts
+    int trigger = 0;         // on-screen key (Winlator buttons) that presses it: 0 = the usual one, -1 = none
 };
 
 struct Trainer {
     std::string path;  // trainer exe ("" = none)
     std::vector<TrainerKey> keys;
     bool autoStart = true;  // start it together with the game
+    bool autoSeq = true;    // press the "auto" keys by themselves after the game starts
+    bool screenKeys = true; // translate Winlator's on-screen 0-9 / F1-F10 into the trainer's keys
 };
 
 struct Settings {

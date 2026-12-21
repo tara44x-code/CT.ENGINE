@@ -452,8 +452,12 @@ void DrawTrainerKeys(ImDrawList* dl, float cw, bool rtl) {
         used += chW + Sc(8);
         float maxw = in.Width() - used;
         TextStart(dl, in, 0, p.y + Sc(9), A->fontBold, 14, kText, A->Vis(Fit(k.name, A->fontBold, 14, maxw)));
-        TextStart(dl, in, 0, p.y + Sc(33), A->fontRegular, 11.5f, k.autoPress ? 0xFFC857 : kMuted,
-                  A->Vis(Fit(k.autoPress ? (ar ? "تلقائي بعد التشغيل" : "auto after start") : (ar ? "اضغط الاسم حتى تغيّره" : "tap the name to rename"), A->fontRegular, 11.5f, maxw)));
+        int trig = A->TriggerOf(i);
+        std::string sub;
+        if (trig && A->trainer.screenKeys) sub = std::string(ar ? "زر الشاشة " : "screen ") + HotkeyName(trig, 0);
+        if (k.autoPress) sub += std::string(sub.empty() ? "" : "  ·  ") + (ar ? "تلقائي" : "auto");
+        if (sub.empty()) sub = ar ? "اضغط الاسم حتى تغيّره" : "tap the name to edit";
+        TextStart(dl, in, 0, p.y + Sc(33), A->fontRegular, 11.5f, k.autoPress ? 0xFFC857 : trig ? 0x7FE7FF : kMuted, A->Vis(Fit(sub, A->fontRegular, 11.5f, maxw)));
         if (Hit("##tname", ImVec2(rtl ? in.r - maxw : in.l, p.y), ImVec2(maxw, rh))) {
             A->editTrainerKey = (int)i;
             snprintf(A->editBuf, sizeof(A->editBuf), "%s", k.name.c_str());
@@ -472,6 +476,7 @@ void DrawTrainerKeys(ImDrawList* dl, float cw, bool rtl) {
         int autoCount = 0;
         for (auto& k : A->trainer.keys) autoCount += k.autoPress && k.vk ? 1 : 0;
         std::string st = A->TrainerSequenceStatus();
+        if (st.empty() && !A->trainer.autoSeq) st = ar ? "التفعيل التلقائي مطفي (شغّله من تحت)" : "Auto presses are off (switch below)";
         if (st.empty()) {
             char b[160];
             snprintf(b, sizeof(b), ar ? "%d أزرار تلقائية: بعد %d ثانية من تشغيل اللعبة، وحدة كل %d ثواني" : "%d auto keys: %d s after the game starts, one every %d s", autoCount,
@@ -497,8 +502,23 @@ void DrawTrainerKeys(ImDrawList* dl, float cw, bool rtl) {
     float ay = fp.y + Sc(88);
     TextStart(dl, fl, 0, ay + Sc(4), A->fontRegular, 12.5f, kText, A->Tr("يشتغل ويه اللعبة", "Start with the game"));
     if (Toggle("##tauto", ImVec2(fl.End(0, Sc(46)), ay), A->trainer.autoStart, true, 46, 26)) { A->trainer.autoStart = !A->trainer.autoStart; A->SaveTrainer(); }
+    char lb[120];
+    snprintf(lb, sizeof(lb), ar ? "التفعيل التلقائي بعد %d ثانية" : "Auto presses after %d s", A->settings.trainerDelay);
+    TextStart(dl, fl, 0, ay + Sc(42), A->fontRegular, 12.5f, kText, A->Vis(lb));
+    if (Toggle("##tautoseq", ImVec2(fl.End(0, Sc(46)), ay + Sc(38)), A->trainer.autoSeq, true, 46, 26)) {
+        A->trainer.autoSeq = !A->trainer.autoSeq;
+        if (!A->trainer.autoSeq) A->StopTrainerSequence();
+        A->SaveTrainer();
+    }
+    TextStart(dl, fl, 0, ay + Sc(80), A->fontRegular, 12.5f, kText, A->Tr("أزرار شاشة Winlator تشغّل التراينر", "Winlator screen keys press the trainer"));
+    TextStart(dl, fl, 0, ay + Sc(98), A->fontRegular, 10.5f, kMuted, A->Tr("0-9 تصير Numpad  ·  F1-F10 تصير Ctrl+Numpad", "0-9 become Numpad  ·  F1-F10 become Ctrl+Numpad"));
+    if (Toggle("##tscreen", ImVec2(fl.End(0, Sc(46)), ay + Sc(80)), A->trainer.screenKeys, true, 46, 26)) {
+        A->trainer.screenKeys = !A->trainer.screenKeys;
+        A->SaveTrainer();
+        A->RebuildTriggers();
+    }
     ImGui::SetCursorScreenPos(fp);
-    ImGui::Dummy(ImVec2(cw, Sc(124)));
+    ImGui::Dummy(ImVec2(cw, Sc(210)));
 }
 
 void DrawCheatList(float W, float y, float h) {
@@ -1429,22 +1449,25 @@ void DrawKeyPicker(float W, float H) {
     fg->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(kBg), Sc(18));
     fg->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(Accent(), 120), Sc(18), 0, Sc(1));
     Lane in{p.x + Sc(12), p.x + sz.x - Sc(12), rtl};
-    TextStart(fg, in, 0, p.y + Sc(12), A->fontBold, 16, kText, A->Tr("اختار المفتاح", "Choose the key"));
+    bool screenPick = A->captureTarget <= -1000;
+    TextStart(fg, in, 0, p.y + Sc(12), A->fontBold, 16, kText, screenPick ? A->Tr("اختار زر الشاشة", "Choose the screen key") : A->Tr("اختار المفتاح", "Choose the key"));
     if (IconButton("##kpclose", ImVec2(in.End(0, Sc(34)), p.y + Sc(8)), Sc(34), IconX)) { A->keyPickerOpen = false; A->captureTarget = -2; return; }
-    TextStart(fg, in, 0, p.y + Sc(38), A->fontRegular, 11.5f, kMuted, A->Tr("أو اضغط الزر من الكيبورد إذا عندك", "Or press it on a keyboard if you have one"));
+    TextStart(fg, in, 0, p.y + Sc(38), A->fontRegular, 11.5f, kMuted,
+              screenPick ? A->Tr("أو اضغط زر شاشة Winlator نفسه هسه", "Or tap the Winlator screen button itself now") : A->Tr("أو اضغط الزر من الكيبورد إذا عندك", "Or press it on a keyboard if you have one"));
     // Ctrl / Alt / Shift (held together with the key)
     const char* mn[3] = {"Ctrl", "Alt", "Shift"};
     const int mv[3] = {2, 1, 4};
     float mw = (in.Width() - Sc(16)) / 3;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 3 && !screenPick; i++) {  // a screen key is a single button: no Ctrl/Alt/Shift
         char id[16];
         snprintf(id, sizeof(id), "##kpm%d", i);
         bool on = (A->keyPickerMods & mv[i]) != 0;
         if (Button(id, ImVec2(in.Start(i * (mw + Sc(8)), mw), p.y + Sc(60)), ImVec2(mw, Sc(34)), mn[i], on ? 0 : 1)) A->keyPickerMods ^= mv[i];
     }
-    float footer = Sc(54);
-    ImGui::SetCursorScreenPos(ImVec2(in.l, p.y + Sc(104)));
-    ImGui::BeginChild("##kplist", ImVec2(in.Width() + Sc(6), sz.y - Sc(104) - footer), 0, ImGuiWindowFlags_NoBackground);
+    if (screenPick) A->keyPickerMods = 0;
+    float footer = Sc(54), top = screenPick ? Sc(62) : Sc(104);
+    ImGui::SetCursorScreenPos(ImVec2(in.l, p.y + top));
+    ImGui::BeginChild("##kplist", ImVec2(in.Width() + Sc(6), sz.y - top - footer), 0, ImGuiWindowFlags_NoBackground);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float cw = ImGui::GetContentRegionAvail().x;
     struct K { const char* label; int vk; };
@@ -1460,7 +1483,9 @@ void DrawKeyPicker(float W, float H) {
     const int cols = 5;
     float gap = Sc(6), bw = (cw - gap * (cols - 1)) / cols, bh = Sc(40);
     int picked = 0;
-    for (size_t si = 0; si < secs.size(); si++) {
+    static const size_t keyOrder[] = {0, 1, 2, 3, 4}, screenOrder[] = {3, 1, 0, 2, 4};  // Winlator buttons: numbers first
+    for (size_t oi = 0; oi < secs.size(); oi++) {
+        size_t si = screenPick ? screenOrder[oi] : keyOrder[oi];
         ImVec2 hp = ImGui::GetCursorScreenPos();
         TextStart(dl, Lane{hp.x, hp.x + cw, rtl}, 0, hp.y + Sc(4), A->fontBold, 12.5f, Accent(), A->Tr(secs[si].ar, secs[si].en));
         ImGui::Dummy(ImVec2(cw, Sc(26)));
@@ -1483,7 +1508,7 @@ void DrawKeyPicker(float W, float H) {
     // footer: remove / cancel
     float fy = p.y + sz.y - footer + Sc(8), half = (in.Width() - Sc(8)) / 2;
     bool canClear = A->captureTarget != -1;
-    if (Button("##kpclear", ImVec2(in.Start(0, half), fy), ImVec2(half, Sc(40)), A->Tr("بدون اختصار", "No key"), 2, canClear)) A->OnKeyCaptured(0x08, 0);
+    if (Button("##kpclear", ImVec2(in.Start(0, half), fy), ImVec2(half, Sc(40)), screenPick ? A->Tr("بدون زر شاشة", "No screen key") : A->Tr("بدون اختصار", "No key"), 2, canClear)) A->OnKeyCaptured(0x08, 0);
     if (Button("##kpcancel", ImVec2(in.Start(half + Sc(8), half), fy), ImVec2(half, Sc(40)), A->Tr("إلغاء", "Cancel"), 1)) { A->keyPickerOpen = false; A->captureTarget = -2; }
     (void)ar;
 }
@@ -1493,7 +1518,7 @@ void DrawTrainerName(float W, float H) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     bool rtl = A->Rtl();
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(4, 5, 10, 200), Sc(22));
-    ImVec2 sz(W - Sc(48), Sc(184)), p(Sc(24), (H - Sc(184)) / 2);
+    ImVec2 sz(W - Sc(48), Sc(236)), p(Sc(24), (H - Sc(236)) / 2);
     dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(kBg), Sc(18));
     dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(0xFFC857, 160), Sc(18), 0, Sc(1));
     Lane in{p.x + Sc(16), p.x + sz.x - Sc(16), rtl};
@@ -1504,6 +1529,18 @@ void DrawTrainerName(float W, float H) {
     bool enter = ImGui::InputText("##tn", A->editBuf, sizeof(A->editBuf), ImGuiInputTextFlags_EnterReturnsTrue);
     float bw = (in.Width() - Sc(16)) / 3;
     size_t i = (size_t)A->editTrainerKey;
+    {
+        int t = A->TriggerOf(i);
+        bool ar = A->settings.arabic;
+        std::string lbl = std::string(ar ? "زر الشاشة " : "Screen key ") + (t ? HotkeyName(t, 0) : std::string(ar ? "بدون" : "none"));
+        if (Button("##tnscreen", ImVec2(in.l, p.y + Sc(118)), ImVec2(in.Width(), Sc(38)), A->Vis(lbl), 1)) {
+            A->trainer.keys[i].name = A->editBuf;
+            A->editTrainerKey = -1;
+            A->OpenKeyPicker(-1000 - (int)i);
+            return;
+        }
+    }
+    p.y += Sc(52);
     if (Button("##tnsave", ImVec2(in.Start(0, bw), p.y + Sc(120)), ImVec2(bw, Sc(40)), A->Tr("حفظ", "Save")) || enter) {
         A->trainer.keys[i].name = A->editBuf;
         A->SaveTrainer();

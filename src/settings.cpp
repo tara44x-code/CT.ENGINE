@@ -145,12 +145,15 @@ bool Settings::LoadTrainer(const std::string& game, Trainer& t) const {
     t.path = GetStr(sec.c_str(), L"path");
     if (t.path.empty()) return false;
     t.autoStart = GetStr(sec.c_str(), L"auto_start") != "0";
+    t.autoSeq = GetStr(sec.c_str(), L"auto_seq") != "0";
+    t.screenKeys = GetStr(sec.c_str(), L"screen_keys") != "0";
     int n = atoi(GetStr(sec.c_str(), L"count").c_str());
     for (int i = 0; i < n && i < 64; i++) {
         TrainerKey k;
         k.name = GetStr(sec.c_str(), (L"name" + std::to_wstring(i)).c_str());
-        int a = 0, m = 0, v = 0;
-        sscanf(GetStr(sec.c_str(), (L"key" + std::to_wstring(i)).c_str()).c_str(), "%d:%d:%d", &m, &v, &a);
+        int a = 0, m = 0, v = 0, tr = 0;
+        sscanf(GetStr(sec.c_str(), (L"key" + std::to_wstring(i)).c_str()).c_str(), "%d:%d:%d:%d", &m, &v, &a, &tr);
+        k.trigger = tr;
         k.mods = m & 7;
         k.vk = v;
         k.autoPress = a != 0;
@@ -165,11 +168,14 @@ void Settings::SaveTrainer(const std::string& game, const Trainer& t) const {
     if (t.path.empty()) return;
     PutStr(sec.c_str(), L"path", t.path);
     PutStr(sec.c_str(), L"auto_start", t.autoStart ? "1" : "0");
+    PutStr(sec.c_str(), L"auto_seq", t.autoSeq ? "1" : "0");
+    PutStr(sec.c_str(), L"screen_keys", t.screenKeys ? "1" : "0");
     PutStr(sec.c_str(), L"count", std::to_string(t.keys.size()));
     for (size_t i = 0; i < t.keys.size(); i++) {
         PutStr(sec.c_str(), (L"name" + std::to_wstring(i)).c_str(), t.keys[i].name);
         PutStr(sec.c_str(), (L"key" + std::to_wstring(i)).c_str(),
-               std::to_string(t.keys[i].mods) + ":" + std::to_string(t.keys[i].vk) + ":" + (t.keys[i].autoPress ? "1" : "0"));
+               std::to_string(t.keys[i].mods) + ":" + std::to_string(t.keys[i].vk) + ":" + (t.keys[i].autoPress ? "1" : "0") + ":" +
+                   std::to_string(t.keys[i].trigger));
     }
 }
 

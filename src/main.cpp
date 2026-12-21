@@ -12,7 +12,10 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <atomic>
 #include <map>
+#include <mutex>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -306,6 +309,99 @@ bool PlatformLaunchExited(unsigned long pid, unsigned long& exitCode) {
 void Log(const char* fmt, ...);
 void PlatformLog(const std::string& line) { Log("%s", line.c_str()); }
 
+// ---- key translator ---------------------------------------------------------------------------
+// Winlator's on-screen 1 2 3 and F1 F2 ... are ordinary keys, while FLiNG trainers listen to Numpad keys.
+// A low-level keyboard hook (in its own thread, so a busy panel never delays the game's input) swallows a
+// linked screen key and CT.ENGINE presses the trainer's key instead. Our own presses carry a mark and pass.
+static const ULONG_PTR kOwnKeyMark = 0x43544B59;  // "CTKY"
+static std::atomic<int> g_trigMap[256];
+static std::atomic<bool> g_trigOn{false}, g_hookInstalled{false};
+static std::atomic<int> g_trigSeen{0}, g_trigDone{0}, g_trigLast{0};
+static std::mutex g_trigMu;
+static std::vector<int> g_trigQueue;
+static bool g_trigDown[256];
+static DWORD g_mainThreadId = 0;
+
+static LRESULT CALLBACK KeyHookProc(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION) {
+        const KBDLLHOOKSTRUCT* k = (const KBDLLHOOKSTRUCT*)lp;
+        int vk = (int)(k->vkCode & 255);
+        bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN, up = wp == WM_KEYUP || wp == WM_SYSKEYUP;
+        if (k->dwExtraInfo != kOwnKeyMark && (down || up)) {
+            if (down) { g_trigSeen++; g_trigLast = vk; }
+            int idx = g_trigMap[vk];
+            DWORD fpid = 0;
+            HWND fg = GetForegroundWindow();
+            if (fg) GetWindowThreadProcessId(fg, &fpid);
+            bool ours = fpid == GetCurrentProcessId();  // typing inside CT.ENGINE stays typing
+            if (up && g_trigDown[vk]) { g_trigDown[vk] = false; return 1; }
+            if (down && idx >= 0 && g_trigOn && !ours) {
+                if (!g_trigDown[vk]) {  // the first press only, not the key repeat
+                    g_trigDown[vk] = true;
+                    {
+                        std::lock_guard<std::mutex> l(g_trigMu);
+                        if (g_trigQueue.size() < 32) g_trigQueue.push_back(idx);
+                    }
+                    g_trigDone++;
+                    if (g_mainThreadId) PostThreadMessageW(g_mainThreadId, WM_NULL, 0, 0);  // wake the panel
+                }
+                return 1;  // the game does not get the 1 / F1 itself
+            }
+        }
+    }
+    return CallNextHookEx(nullptr, code, wp, lp);
+}
+
+static void StartKeyHook() {
+    static bool started = false;  // once: the thread is detached, so joinable() cannot tell
+    if (started) return;
+    started = true;
+    std::thread([] {
+        HHOOK h = SetWindowsHookExW(WH_KEYBOARD_LL, KeyHookProc, GetModuleHandleW(nullptr), 0);
+        g_hookInstalled = h != nullptr;
+        Log(h ? "key translator: hook installed" : "key translator: hook failed (%lu)", GetLastError());
+        if (!h) return;
+        MSG m;
+        while (GetMessageW(&m, nullptr, 0, 0) > 0) {}
+        UnhookWindowsHookEx(h);
+    }).detach();
+}
+
+void PlatformSetTriggers(const int* map, bool enabled) {
+    if (!g_mainThreadId) g_mainThreadId = GetCurrentThreadId();
+    for (int i = 0; i < 256; i++) g_trigMap[i] = map[i];
+    bool any = false;
+    for (int i = 0; i < 256; i++) any = any || map[i] >= 0;
+    if (any) StartKeyHook();  // only once a trainer with screen keys exists
+    if (g_trigOn != enabled) Log("key translator %s", enabled ? "on" : "off");
+    g_trigOn = enabled;
+}
+
+bool PlatformTakeTrigger(int& index) {
+    std::lock_guard<std::mutex> l(g_trigMu);
+    if (g_trigQueue.empty()) return false;
+    index = g_trigQueue.front();
+    g_trigQueue.erase(g_trigQueue.begin());
+    return true;
+}
+
+void PlatformTranslatorStats(int& seen, int& translated, int& lastVk, bool& installed) {
+    seen = g_trigSeen;
+    translated = g_trigDone;
+    lastVk = g_trigLast;
+    installed = g_hookInstalled;
+}
+
+std::string PlatformForegroundTitle() {
+    HWND w = GetForegroundWindow();
+    if (!w) return "-";
+    wchar_t t[160] = {0};
+    GetWindowTextW(w, t, 160);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    return ToUtf8(t) + " (pid " + std::to_string(pid) + ")";
+}
+
 bool PlatformSendKey(int vk, int mods) {
     // trainers often only listen while the game is in front: hand the game the focus first
     if (g_mode == Mode::Mini && g_gameWnd && IsWindow(g_gameWnd) && GetForegroundWindow() != g_gameWnd) {
@@ -323,6 +419,7 @@ bool PlatformSendKey(int vk, int mods) {
         i.ki.wVk = (WORD)v;
         i.ki.wScan = (WORD)MapVirtualKeyW((UINT)v, MAPVK_VK_TO_VSC);
         i.ki.dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (ext(v) ? KEYEVENTF_EXTENDEDKEY : 0);
+        i.ki.dwExtraInfo = kOwnKeyMark;  // the key translator lets our own presses through
         in.push_back(i);
     };
     // the key goes out by its own code (not translated through NumLock), so Num1 stays Num1

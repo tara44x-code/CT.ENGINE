@@ -50,7 +50,18 @@ std::string PlatformProcessPath(unsigned long) { return ""; }
 unsigned long long PlatformExeIcon(const std::string&) { return 0; }
 bool PlatformLaunchExited(unsigned long, unsigned long&) { return false; }
 void PlatformLog(const std::string&) {}
-bool PlatformSendKey(int, int) { return true; }
+static int g_sentVk = 0, g_sentMods = 0, g_sentCount = 0;
+bool PlatformSendKey(int vk, int mods) { g_sentVk = vk; g_sentMods = mods; g_sentCount++; return true; }
+// key translator stubs: the map is kept so tests can look at it, and "screen" presses can be queued by hand
+static int g_trig[256];
+static bool g_trigOn = false;
+static std::vector<int> g_trigQ;
+void PlatformSetTriggers(const int* m, bool on) { for (int i = 0; i < 256; i++) g_trig[i] = m[i]; g_trigOn = on; }
+bool PlatformTakeTrigger(int& i) { if (g_trigQ.empty()) return false; i = g_trigQ.front(); g_trigQ.erase(g_trigQ.begin()); return true; }
+void PlatformTranslatorStats(int& seen, int& tr, int& last, bool& inst) { seen = tr = last = 0; inst = g_trigOn; }
+std::string PlatformForegroundTitle() { return "preview"; }
+// what the hook would do with a screen key
+static bool ScreenTap(int vk) { if (!g_trigOn || g_trig[vk & 255] < 0) return false; g_trigQ.push_back(g_trig[vk & 255]); return true; }
 bool Settings::LoadTrainer(const std::string&, Trainer&) const { return false; }
 void Settings::SaveTrainer(const std::string&, const Trainer&) const {}
 bool Settings::LoadArmed(const std::string&, const std::string&, std::string&) const { return false; }
@@ -384,6 +395,38 @@ int main(int argc, char** argv) {
     click(195, 222);
     expect(app.trainer.keys[0].vk == 0x63 && app.trainer.keys[0].mods == 2, "key picker: Ctrl + Num 3");
     expect(app.trainer.keys.size() == 14 && app.trainer.keys[13].vk == 0x24, "FLiNG old template ends with Home");
+    // FLiNG templates start with Num0; screen keys follow the template
+    app.TrainerTemplate(0);
+    expect(app.trainer.keys[0].vk == 0x60 && app.trainer.keys[1].vk == 0x61 && app.trainer.keys[12].vk == 0x60 && app.trainer.keys[12].mods == 2, "FLiNG new template starts with Num0");
+    expect(app.TriggerOf(0) == '0' && app.TriggerOf(1) == '1' && app.TriggerOf(13) == 0x70 && app.TriggerOf(10) == 0, "screen keys: 0-9 -> Num0-9, F1 -> Ctrl+Num1, Num. none");
+    // the translator is on only while the trainer runs
+    app.trainerCheckAt = 1e18;
+    app.trainerRunningCached = false; app.RebuildTriggers();
+    expect(!ScreenTap('1'), "screen 1 untouched while the trainer is closed");
+    app.trainerRunningCached = true; app.RebuildTriggers();
+    g_sentCount = 0;
+    expect(ScreenTap('1'), "screen 1 caught while the trainer runs");
+    app.Tick();
+    expect(g_sentCount == 1 && g_sentVk == 0x61 && g_sentMods == 0, "screen 1 presses Num1");
+    expect(!app.pressLog.empty() && app.pressLog.back().find("screen") != std::string::npos, "the press is in the log");
+    ScreenTap(0x71); app.Tick();
+    expect(g_sentVk == 0x62 && g_sentMods == 2, "screen F2 presses Ctrl+Num2");
+    app.trainer.screenKeys = false; app.RebuildTriggers();
+    expect(!ScreenTap('1'), "switch off: screen keys left alone");
+    app.trainer.screenKeys = true;
+    // choose another screen key from the picker: 5 for the first key
+    app.OpenKeyPicker(-1000);
+    app.RebuildTriggers();
+    expect(!g_trigOn, "translator pauses while a key is being chosen");
+    click(54, 177);   // "5" (numbers come first for screen keys)
+    expect(!app.keyPickerOpen && app.trainer.keys[0].trigger == '5' && app.TriggerOf(0) == '5', "picker sets the screen key to 5");
+    app.OpenKeyPicker(-1000);
+    click(280, 684);  // "no screen key"
+    expect(app.TriggerOf(0) == 0 && app.trainer.keys[0].trigger == -1, "screen key can be removed");
+    // the auto presses switch
+    app.trainer.autoSeq = false;
+    app.seq = App::Seq::Idle;
+    app.trainerCheckAt = 0;
     app.trainer = Trainer();
     app.editIndex = 2;  // Money
     snprintf(app.editBuf, sizeof(app.editBuf), "777");
@@ -488,6 +531,13 @@ int main(int argc, char** argv) {
         for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) if (strstr(w->Name, "##list")) w->Scroll.y = w->ScrollMax.y, w->ScrollTarget.y = 100000;
         frames(false, "12b-trainer-keys");
     }
+    app.editTrainerKey = 0;
+    snprintf(app.editBuf, sizeof(app.editBuf), "%s", app.trainer.keys[0].name.c_str());
+    frames(false, "12e-trainer-key-edit");
+    app.editTrainerKey = -1;
+    app.OpenKeyPicker(-1000);
+    frames(false, "12f-screen-key-picker");
+    app.keyPickerOpen = false; app.captureTarget = -2;
     W = (int)(kMiniW * scale); H = (int)(UiMiniHeight(app) * scale); g_mini = true;
     frames(false, "12c-mini-trainer");
     g_mini = false; W = (int)(kPanelW * scale); H = (int)(kPanelH * scale);

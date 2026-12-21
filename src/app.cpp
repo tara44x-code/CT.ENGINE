@@ -110,7 +110,7 @@ bool App::AttachPid(unsigned long pid, std::string& err) {
     }
     ResolveAll();
     LoadTrainerForGame();
-    if (!trainer.path.empty() && seqPid != proc.Pid() && (seq == Seq::Idle || seq == Seq::Done || seq == Seq::Stopped) && PlatformTime() - launchTime > 90.0) {
+    if (!trainer.path.empty() && trainer.autoSeq && seqPid != proc.Pid() && (seq == Seq::Idle || seq == Seq::Done || seq == Seq::Stopped) && PlatformTime() - launchTime > 90.0) {
         StartTrainerSequence(settings.trainerDelay);  // game started outside CT.ENGINE: count from now
         seqPid = proc.Pid();
     }
@@ -150,6 +150,16 @@ void App::ResolveAll() {
 void App::Tick() {
     double now = PlatformTime();
     TickUpdate();
+    if (now >= trainerCheckAt) {  // a process list once a second, not every frame
+        trainerCheckAt = now + 1.0;
+        bool run = TrainerRunning();
+        if (run != trainerRunningCached) {
+            trainerRunningCached = run;
+            PlatformLog(run ? "trainer is running" : "trainer is not running");
+        }
+        RebuildTriggers();
+    }
+    for (int ti; PlatformTakeTrigger(ti);) PressTrainerKeyFrom((size_t)ti, "screen");
     if (trainerStartAt > 0 && now >= trainerStartAt) { trainerStartAt = -1; StartTrainer(); }
     TickTrainerSequence(now);
     bool watching = now - launchTime < 90.0;  // just launched: follow launchers to the real game
@@ -346,6 +356,19 @@ bool App::OnKeyCaptured(int vk, int mods) {
     int target = captureTarget;
     if (target == -2) return false;
     if (vk == kEsc) { captureTarget = -2; return true; }
+    if (target <= -1000) {  // the on-screen key that presses trainer key ti
+        size_t ti = (size_t)(-1000 - target);
+        if (ti < trainer.keys.size()) {
+            if (vk == kBack || vk == kDel) trainer.keys[ti].trigger = -1;
+            else trainer.keys[ti].trigger = vk;  // modifiers are not used for screen keys
+            SaveTrainer();
+            int t = TriggerOf(ti);
+            Toast(std::string(ar ? "زر الشاشة " : "Screen key ") + (t ? HotkeyName(t, 0) : std::string(ar ? "بدون" : "none")));
+        }
+        captureTarget = -2;
+        RebuildTriggers();
+        return true;
+    }
     if (target <= -100) {  // a trainer button: any key the trainer uses, including its own combos
         size_t ti = (size_t)(-100 - target);
         if (ti < trainer.keys.size()) {
@@ -469,7 +492,7 @@ bool App::LaunchGame(const std::string& exePath, std::string& err) {
     LibraryTouch(exePath, tableLoaded ? table.path : std::string());
     LoadTrainerForGame();
     if (!trainer.path.empty() && trainer.autoStart) trainerStartAt = PlatformTime() + 3.0;  // a moment after the game
-    if (!trainer.path.empty()) { StartTrainerSequence(settings.trainerDelay); seqPid = proc.Pid(); }
+    if (!trainer.path.empty() && trainer.autoSeq) { StartTrainerSequence(settings.trainerDelay); seqPid = proc.Pid(); }
     GoTo(Screen::Cheats);
     std::string name = BaseName(exePath);
     Toast(std::string(ar ? "تم تشغيل " : "Started ") + name + (tableLoaded ? "" : (ar ? "  ·  استدعِ ملف CT" : "  ·  load a CT file")));
@@ -670,6 +693,26 @@ std::vector<std::string> App::Diagnose() {
                  lastLaunchExit);
         f.push_back(b);
     }
+    if (!trainer.path.empty()) {
+        int sent = 0, notRunning = 0;
+        for (auto& l : pressLog) {
+            sent++;
+            if (l.find("trainer_running=0") != std::string::npos) notRunning++;
+        }
+        int seen = 0, tr = 0, last = 0;
+        bool inst = false;
+        PlatformTranslatorStats(seen, tr, last, inst);
+        if (!TrainerRunning())
+            f.push_back(ar ? "التراينر مو شغال هسه، فالأزرار تروح للعبة مو للتراينر. شغّله من زر تشغيل التراينر"
+                           : "The trainer is not running now, so keys go to the game, not to the trainer. Start it with the trainer button");
+        if (notRunning)
+            f.push_back(ar ? "قسم من الضغطات صارت والتراينر مسدود. هذني ما توصل له" : "Some presses happened while the trainer was closed; those never reached it");
+        if (trainer.screenKeys && inst && seen > 0 && tr == 0)
+            f.push_back(ar ? "أزرار الشاشة وصلت للبرنامج بس ولا وحدة منها مربوطة بزر تراينر. اربطها من اسم الزر" : "Screen keys reached CT.ENGINE but none is linked to a trainer key");
+        if (sent > notRunning && notRunning == 0)
+            f.push_back(ar ? "الأزرار وصلت للتراينر وهو شغال. إذا طلع صوت التفعيل بس ما صار شي باللعبة: غالباً نسخة التراينر ما تطابق نسخة اللعبة (ستيم أو غيرها، ورقم التحديث)، أو التفعيل يحتاج تكون داخل المرحلة مو بالقائمة"
+                           : "Keys reached the running trainer. If it beeped but nothing changed in the game, the trainer most likely does not match this game version (store and update number), or the cheat needs you inside a level, not in a menu");
+    }
     if (!proc.Attached())
         f.push_back(ar ? "البرنامج مو متصل بأي لعبة. شغّل اللعبة واضغط اختيار" : "Not attached to any game. Start the game and press Choose");
     if (!tableLoaded)
@@ -751,6 +794,27 @@ std::string App::BuildReport() {
             r += "   ----- script -----\r\n" + sc + (e.script.size() > 3000 ? "\r\n   ...(cut)" : "") + "\r\n   ------------------\r\n";
         }
     }
+    r += "\r\n[trainer]\r\n";
+    snprintf(b, sizeof(b), "path=%s running=%d auto_start=%d auto_seq=%d screen_keys=%d seq=%d done=%zu/%zu delay=%d gap=%d\r\n", trainer.path.c_str(), TrainerRunning() ? 1 : 0,
+             trainer.autoStart ? 1 : 0, trainer.autoSeq ? 1 : 0, trainer.screenKeys ? 1 : 0, (int)seq, seqDone, seqTotal, settings.trainerDelay, settings.trainerGap);
+    r += b;
+    {
+        int seen = 0, tr = 0, last = 0;
+        bool inst = false;
+        PlatformTranslatorStats(seen, tr, last, inst);
+        snprintf(b, sizeof(b), "screen keys: hook=%d keys_seen=%d translated=%d last_key=%s\r\n", inst ? 1 : 0, seen, tr, last ? HotkeyName(last, 0).c_str() : "-");
+        r += b;
+    }
+    for (size_t i = 0; i < trainer.keys.size(); i++) {
+        const TrainerKey& k = trainer.keys[i];
+        int t = TriggerOf(i);
+        snprintf(b, sizeof(b), "  key%zu %-12s screen=%-4s auto=%d \"%s\"\r\n", i, k.vk ? HotkeyName(k.vk, k.mods).c_str() : "-", t ? HotkeyName(t, 0).c_str() : "-", k.autoPress ? 1 : 0,
+                 k.name.c_str());
+        r += b;
+    }
+    r += "presses:\r\n";
+    for (auto& l : pressLog) r += "  " + l + "\r\n";
+    if (pressLog.empty()) r += "  (none yet)\r\n";
     r += "\r\n[running programs]\r\n";
     int n = 0;
     for (auto& p : ListProcesses()) {
@@ -791,6 +855,9 @@ void App::LoadTrainerForGame() {
     Trainer t;
     if (settings.LoadTrainer(g, t)) { trainer = t; trainerGame = g; }
     else if (trainer.path.empty() && settings.LoadTrainer("", t)) { trainer = t; trainerGame = ""; }
+    else return;
+    SortNum0First();
+    RebuildTriggers();
 }
 
 void App::SaveTrainer() { settings.SaveTrainer(trainerGame, trainer); }
@@ -826,12 +893,90 @@ void App::StartTrainer() {
     }
 }
 
-void App::PressTrainerKey(size_t i) {
+void App::PressTrainerKey(size_t i) { PressTrainerKeyFrom(i, "button"); }
+
+void App::PressTrainerKeyFrom(size_t i, const char* source) {
     if (i >= trainer.keys.size() || !trainer.keys[i].vk) return;
-    const TrainerKey& k = trainer.keys[i];
-    PlatformSendKey(k.vk, k.mods);
+    const TrainerKey k = trainer.keys[i];
+    bool running = TrainerRunning();
+    std::string front = PlatformForegroundTitle();
+    bool sent = PlatformSendKey(k.vk, k.mods);
+    char b[400];
+    snprintf(b, sizeof(b), "%.1fs  %-6s  %-10s  \"%s\"  sent=%d trainer_running=%d game=%s front=\"%s\"", PlatformTime(), source, HotkeyName(k.vk, k.mods).c_str(), k.name.c_str(),
+             sent ? 1 : 0, running ? 1 : 0, proc.Attached() ? proc.Exe().c_str() : "-", front.c_str());
+    pressLog.push_back(b);
+    if (pressLog.size() > 40) pressLog.erase(pressLog.begin());
+    PlatformLog(std::string("trainer press: ") + b);
     bool ar = settings.arabic;
-    Toast(std::string(ar ? "ضغط " : "Pressed ") + HotkeyName(k.vk, k.mods) + "  ·  " + k.name + (TrainerRunning() ? "" : (ar ? "  (التراينر مو شغال)" : "  (trainer not running)")));
+    Toast(std::string(ar ? "ضغط " : "Pressed ") + HotkeyName(k.vk, k.mods) + "  ·  " + k.name + (running ? "" : (ar ? "  (التراينر مو شغال)" : "  (trainer not running)")));
+}
+
+// FLiNG keys on Winlator's screen buttons: 0-9 -> Num0-Num9, F1-F10 -> Ctrl+Num1..Ctrl+Num0
+int App::DefaultTrigger(const TrainerKey& k) {
+    const int kNum0 = 0x60, kF1 = 0x70;
+    if (k.vk < kNum0 || k.vk > kNum0 + 9) return 0;
+    int n = k.vk - kNum0;
+    if (k.mods == 0) return '0' + n;
+    if (k.mods == 2) return kF1 + (n == 0 ? 9 : n - 1);
+    return 0;
+}
+
+int App::TriggerOf(size_t i) const {
+    if (i >= trainer.keys.size()) return 0;
+    const TrainerKey& k = trainer.keys[i];
+    int t = k.trigger > 0 ? k.trigger : k.trigger < 0 ? 0 : DefaultTrigger(k);
+    if (!t || t == k.vk) return 0;
+    for (const TrainerKey& o : trainer.keys)  // never swallow a key the trainer itself listens to
+        if (o.vk == t && o.mods == 0) return 0;
+    return t;
+}
+
+void App::RebuildTriggers() {
+    int map[256];
+    for (int& m : map) m = -1;
+    bool any = false;
+    for (size_t i = 0; i < trainer.keys.size(); i++) {
+        int t = TriggerOf(i);
+        if (t > 0 && t < 256 && map[t] < 0) { map[t] = (int)i; any = true; }
+    }
+    // only while the trainer runs (otherwise 1, 2, 3 stay normal game keys) and nothing is being typed or picked
+    bool on = any && trainer.screenKeys && !trainer.path.empty() && trainerRunningCached && captureTarget == -2 && !keyPickerOpen && editIndex < 0 &&
+              editTrainerKey < 0;
+    PlatformSetTriggers(map, on);
+}
+
+// Num0 goes first (before Num1), Ctrl+Num0 first among the Ctrl keys; default names follow the new order
+void App::SortNum0First() {
+    const int kNum0 = 0x60;
+    auto isDefaultName = [](const std::string& n) {
+        for (const char* p : {"تفعيل ", "Cheat "}) {
+            std::string pre = p;
+            if (n.size() > pre.size() && n.compare(0, pre.size(), pre) == 0 && n.find_first_not_of("0123456789", pre.size()) == std::string::npos) return true;
+        }
+        return false;
+    };
+    bool moved = false;
+    for (int mods : {0, 2}) {
+        int zero = -1, firstGroup = -1;
+        for (size_t i = 0; i < trainer.keys.size(); i++) {
+            const TrainerKey& k = trainer.keys[i];
+            if (k.mods != mods || k.vk < kNum0 || k.vk > kNum0 + 9) continue;
+            if (firstGroup < 0) firstGroup = (int)i;
+            if (k.vk == kNum0 && zero < 0) zero = (int)i;
+        }
+        if (zero > firstGroup && firstGroup >= 0) {
+            TrainerKey z = trainer.keys[(size_t)zero];
+            trainer.keys.erase(trainer.keys.begin() + zero);
+            trainer.keys.insert(trainer.keys.begin() + firstGroup, z);
+            moved = true;
+        }
+    }
+    if (!moved) return;
+    bool ar = settings.arabic;
+    for (size_t i = 0; i < trainer.keys.size(); i++)
+        if (isDefaultName(trainer.keys[i].name)) trainer.keys[i].name = std::string(ar ? "تفعيل " : "Cheat ") + std::to_string(i + 1);
+    SaveTrainer();
+    PlatformLog("trainer: Num0 moved to the front");
 }
 
 void App::TrainerTemplate(int kind) {
@@ -845,13 +990,13 @@ void App::TrainerTemplate(int kind) {
         k.name = std::string(ar ? "تفعيل " : "Cheat ") + std::to_string(trainer.keys.size() + 1);
         trainer.keys.push_back(k);
     };
-    if (kind == 0) {  // newer FLiNG trainers: Num1..Num0, Num., Num+, then Ctrl+Num1..Num0
-        for (int i = 1; i <= 10; i++) add(kNum0 + (i % 10), 0);
+    if (kind == 0) {  // newer FLiNG trainers: Num0..Num9, Num., Num+, then Ctrl+Num0..Num9
+        for (int i = 0; i <= 9; i++) add(kNum0 + i, 0);
         add(kDecimal, 0);
         add(kAdd, 0);
-        for (int i = 1; i <= 10; i++) add(kNum0 + (i % 10), 2);
-    } else if (kind == 2) {  // older FLiNG trainers: Num1..Num9, Num0, Num., Num+, Num-, Home (disable all)
-        for (int i = 1; i <= 10; i++) add(kNum0 + (i % 10), 0);
+        for (int i = 0; i <= 9; i++) add(kNum0 + i, 2);
+    } else if (kind == 2) {  // older FLiNG trainers: Num0..Num9, Num., Num+, Num-, Home (disable all)
+        for (int i = 0; i <= 9; i++) add(kNum0 + i, 0);
         add(kDecimal, 0);
         add(kAdd, 0);
         add(kSubtract, 0);
@@ -861,6 +1006,7 @@ void App::TrainerTemplate(int kind) {
         for (int i = 0; i < 12; i++) add(kF1 + i, 0);
     }
     SaveTrainer();
+    RebuildTriggers();
 }
 
 void App::OpenKeyPicker(int target) {
@@ -944,8 +1090,8 @@ void App::TickTrainerSequence(double now) {
     size_t i = seqKeys.front();
     seqKeys.erase(seqKeys.begin());
     if (i < trainer.keys.size()) {
-        const TrainerKey& k = trainer.keys[i];
-        PlatformSendKey(k.vk, k.mods);
+        const TrainerKey k = trainer.keys[i];
+        PressTrainerKeyFrom(i, "auto");
         seqDone++;
         char b[200];
         snprintf(b, sizeof(b), "trainer sequence: pressed %s (%s) %zu/%zu", HotkeyName(k.vk, k.mods).c_str(), k.name.c_str(), seqDone, seqTotal);

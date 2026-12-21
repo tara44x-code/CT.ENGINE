@@ -232,6 +232,56 @@ int RunLaunchTest(App& a, const std::wstring& exePath, const std::wstring& logPa
             Log("  sequence: state=%d done=%zu/%zu ammo %d -> %d", (int)a.seq, a.seqDone, a.seqTotal, base, got);
             Expect(a.seq == App::Seq::Done && a.seqDone == 1 && a.seqTotal == 1, "sequence pressed only the auto key");
             Expect(got == base + 10, "each auto key pressed exactly once (+10 ammo, not +20)");
+
+            // screen keys: Winlator's "1" button is the top-row 1, the trainer wants Num1
+            a.seq = App::Seq::Idle;
+            a.trainer.keys = {k1};
+            a.trainer.keys[0].autoPress = false;
+            a.trainerCheckAt = 0;
+            Ticks(a, 3);
+            int bs = atoi(a.rt[(size_t)ammo].current.c_str());
+            Expect(a.TriggerOf(0) == '1' && a.trainerRunningCached, "Num1 is linked to the on-screen 1 while the trainer runs");
+            auto tap = [](WORD vk) {  // like a key from Winlator's screen: not marked as ours
+                INPUT in[2] = {};
+                in[0].type = in[1].type = INPUT_KEYBOARD;
+                in[0].ki.wVk = in[1].ki.wVk = vk;
+                in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+                SendInput(1, &in[0], sizeof(INPUT));
+                Sleep(150);
+                SendInput(1, &in[1], sizeof(INPUT));
+            };
+            tap('1');
+            Ticks(a, 8);
+            int as = atoi(a.rt[(size_t)ammo].current.c_str());
+            int seen = 0, tr = 0, last = 0;
+            bool inst = false;
+            PlatformTranslatorStats(seen, tr, last, inst);
+            Log("  screen key: hook=%d seen=%d translated=%d last=%d ammo %d -> %d", inst ? 1 : 0, seen, tr, last, bs, as);
+            Expect(inst && tr >= 1, "the key translator caught the on-screen 1");
+            Expect(as == bs + 10, "on-screen 1 pressed the trainer's Num1 (+10 ammo)");
+            // switched off: the 1 is left alone
+            a.trainer.screenKeys = false;
+            a.trainerCheckAt = 0;
+            Ticks(a, 3);
+            tap('1');
+            Ticks(a, 8);
+            Expect(atoi(a.rt[(size_t)ammo].current.c_str()) == as, "with screen keys off, 1 stays a normal key");
+            a.trainer.screenKeys = true;
+            // the press log for the CT error report
+            std::string rep = a.BuildReport();
+            Expect(rep.find("[trainer]") != std::string::npos && rep.find("screen  ") != std::string::npos, "report lists the trainer presses");
+            // Num0 goes before Num1 in old saved lists
+            a.trainer.keys.clear();
+            for (int v : {0x61, 0x62, 0x60}) { TrainerKey t; t.vk = v; t.name = "Cheat " + std::to_string(a.trainer.keys.size() + 1); a.trainer.keys.push_back(t); }
+            a.SortNum0First();
+            Expect(a.trainer.keys[0].vk == 0x60 && a.trainer.keys[0].name.size() > 2 && a.trainer.keys[0].name.compare(a.trainer.keys[0].name.size() - 2, 2, " 1") == 0 &&
+                       a.trainer.keys[1].vk == 0x61, "Num0 moves before Num1");
+            a.TrainerTemplate(0);
+            Expect(a.trainer.keys[0].vk == 0x60 && a.trainer.keys[12].vk == 0x60 && a.trainer.keys[12].mods == 2, "FLiNG template starts with Num0 and Ctrl+Num0");
+            Expect(a.TriggerOf(0) == '0' && a.TriggerOf(13) == 0x70, "screen keys: 0 -> Num0, F1 -> Ctrl+Num1");
+            a.trainer = Trainer();
+            a.trainerCheckAt = 0;
+            Ticks(a, 2);
         }
     }
     Expect(!a.settings.library.empty() && LowerAsciiCopy(a.settings.library[0].path) == LowerAsciiCopy(exe) &&

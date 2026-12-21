@@ -124,6 +124,15 @@ struct App {
     bool AttachPid(unsigned long pid, std::string& err);
     void TryAutoAttach();
     void Tick();  // ~10 times per second: resolve, freeze, refresh values
+    // on-screen keys (Winlator buttons) -> trainer keys, and a log of every trainer press
+    int TriggerOf(size_t i) const;              // the screen key for trainer key i (0 = none)
+    static int DefaultTrigger(const TrainerKey& k);
+    void RebuildTriggers();                     // hands the table to the key translator
+    void PressTrainerKeyFrom(size_t i, const char* source);
+    void SortNum0First();
+    std::vector<std::string> pressLog;          // newest last, for the CT error report
+    bool trainerRunningCached = false;
+    double trainerCheckAt = 0;
     void TickUpdate();
     void RequestUpdate();                 // "update now"
     bool UpdateMustWait() const;          // a game is running or trainer keys are being pressed
@@ -231,3 +240,9 @@ unsigned long long PlatformExeIcon(const std::string& exe);                     
 bool PlatformListDir(const std::string& dir, std::vector<BrowserItem>& out);       // folders and files, unsorted
 std::vector<BrowserItem> PlatformDrives();                                          // C:\, D:\ ... with labels in name
 std::string HotkeyName(int vk, int mods);
+
+// key translator: a keyboard hook (own thread) that turns on-screen keys into trainer keys
+void PlatformSetTriggers(const int* map256, bool enabled);  // map[vk] = trainer key index or -1
+bool PlatformTakeTrigger(int& index);                       // next on-screen press to handle
+void PlatformTranslatorStats(int& seen, int& translated, int& lastVk, bool& installed);
+std::string PlatformForegroundTitle();
