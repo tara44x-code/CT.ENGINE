@@ -47,7 +47,10 @@ long long PlatformFileSize(const std::string& p) { return p.find("Game") != std:
 std::vector<std::string> PlatformListFiles(const std::string&, const char*, int) { return {}; }
 static unsigned long g_fakeTrainerPid = 0;  // a pretend trainer process "T.exe"
 static bool g_fakeOldGameAlive = true;
-bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string&, bool) {
+static bool g_lastLaunchMuted = false;
+std::string MutedDllOverrides(const std::string& e) { std::string a = "winealsa.drv,winepulse.drv,wineoss.drv,winecoreaudio.drv="; return e.empty() ? a : e + ";" + a; }
+bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string&, bool, bool noSound) {
+    g_lastLaunchMuted = noSound;
     if (exe.find("T.exe") != std::string::npos) { g_fakeTrainerPid = g_fakeTrainerPid ? g_fakeTrainerPid + 1 : 7000; pid = g_fakeTrainerPid; return true; }
     pid = 4120; return true;
 }
@@ -554,7 +557,20 @@ int main(int argc, char** argv) {
                             wrong = wrong || x.find("Keys reached") != std::string::npos || x.find("الأزرار وصلت") != std::string::npos; }
         expect(app.trainerQuickExits == 1 && quick, "a trainer that closes right after starting is reported");
         expect(!wrong, "no \"keys reached the trainer\" finding when nothing was pressed");
-        app.trainer = Trainer(); app.trainerPid = 0; app.trainerCheckAt = 0; advance(1.2);
+        // without sound: the trainer CT.ENGINE starts gets Wine's sound drivers off; one started outside is named
+        app.settings.trainerMute = true; app.trainerCheckAt = 0;
+        g_fakeTrainerPid = 0; app.StartTrainer(); advance(1.2);
+        expect(g_lastLaunchMuted && app.trainerOwnPid == app.trainerPid && app.BuildReport().find("mute=1 started_by_us=2") != std::string::npos,
+               "the trainer is started without sound");
+        g_fakeTrainerPid = 9999; app.trainerCheckAt = 0; advance(1.2);  // someone started it outside CT.ENGINE
+        f = app.Diagnose();
+        bool outside = false;
+        for (auto& x : f) outside = outside || x.find("outside CT.ENGINE") != std::string::npos || x.find("من برا البرنامج") != std::string::npos;
+        expect(outside, "a trainer started outside CT.ENGINE is named (no-sound could not apply)");
+        expect(MutedDllOverrides("") == "winealsa.drv,winepulse.drv,wineoss.drv,winecoreaudio.drv=" &&
+               MutedDllOverrides("d3d9=n") == "d3d9=n;winealsa.drv,winepulse.drv,wineoss.drv,winecoreaudio.drv=", "existing overrides are kept");
+        app.settings.trainerMute = false;
+        app.trainer = Trainer(); app.trainerPid = 0; g_fakeTrainerPid = 0; app.trainerCheckAt = 0; advance(1.2);
     }
     // the auto presses switch
     app.trainer.autoSeq = false;

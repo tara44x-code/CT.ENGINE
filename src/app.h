@@ -137,7 +137,9 @@ struct App {
     unsigned long trainerPid = 0, trainerGamePid = 0, seqTrainerPid = 0, lastGamePid = 0;
     double trainerSince = 0, gamePidSince = 0;
     bool staleWarned = false;
-    int trainerQuickExits = 0;  // the trainer closed within seconds of starting
+    int trainerQuickExits = 0;
+    unsigned long trainerOwnPid = 0;  // the trainer CT.ENGINE started itself
+    bool trainerOwnMuted = false;  // the trainer closed within seconds of starting
     void TickTrainerGuard(double now);
     // code watch: did the trainer change the game's code, and refresh it for Box64
     CodeWorker codeWorker;        // reads the game on its own thread
@@ -248,7 +250,8 @@ bool PlatformFileExists(const std::string& path);
 long long PlatformFileSize(const std::string& path);
 // files with this extension (lower-case, e.g. ".exe") in dir and its sub-folders up to `depth` levels
 std::vector<std::string> PlatformListFiles(const std::string& dir, const char* ext, int depth);
-bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string& err, bool track = true);  // starts in the exe's own folder; track = watch it as the game
+bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string& err, bool track = true, bool noSound = false);
+std::string MutedDllOverrides(const std::string& existing);  // WINEDLLOVERRIDES that keeps Wine's sound drivers away  // starts in the exe's own folder; track = watch it as the game
 bool PlatformPidAlive(unsigned long pid);
 bool PlatformKillProcess(unsigned long pid);
 std::string PlatformProcessPath(unsigned long pid);

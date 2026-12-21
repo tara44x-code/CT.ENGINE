@@ -263,13 +263,40 @@ std::vector<std::string> PlatformListFiles(const std::string& dir, const char* e
     return out;
 }
 
-bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string& err, bool track) {
+// The trainer and the game share one sound output in some Android Wine setups (GameNative): the program that
+// opens it first keeps it, even a trainer that only plays a beep. Started with Wine's sound drivers disabled,
+// the trainer runs and works as usual but has no sound device, so the game keeps its sound.
+std::string MutedDllOverrides(const std::string& existing) {
+    std::string add = "winealsa.drv,winepulse.drv,wineoss.drv,winecoreaudio.drv=";
+    return existing.empty() ? add : existing + ";" + add;
+}
+
+static std::wstring EnvironmentWith(const std::wstring& name, const std::wstring& value) {
+    std::wstring block;
+    wchar_t* env = GetEnvironmentStringsW();
+    std::wstring prefix = name + L"=";
+    for (wchar_t* e = env; e && *e; e += wcslen(e) + 1)
+        if (_wcsnicmp(e, prefix.c_str(), prefix.size()) != 0) block.append(e).push_back(L'\0');
+    if (env) FreeEnvironmentStringsW(env);
+    block.append(prefix + value).push_back(L'\0');
+    block.push_back(L'\0');
+    return block;
+}
+
+bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string& err, bool track, bool noSound) {
     std::wstring w = ToWide(exe);
     std::wstring dir = w.substr(0, w.find_last_of(L"\\/"));
     std::wstring cmd = L"\"" + w + L"\"";
     STARTUPINFOW si = {sizeof(si)};
     PROCESS_INFORMATION pi = {};
-    if (!CreateProcessW(w.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.empty() ? nullptr : dir.c_str(), &si, &pi)) {
+    std::wstring env;
+    if (noSound) {
+        wchar_t cur[2048] = {0};
+        DWORD n = GetEnvironmentVariableW(L"WINEDLLOVERRIDES", cur, 2048);
+        env = EnvironmentWith(L"WINEDLLOVERRIDES", ToWide(MutedDllOverrides(n && n < 2048 ? ToUtf8(cur) : std::string())));
+    }
+    if (!CreateProcessW(w.c_str(), &cmd[0], nullptr, nullptr, FALSE, noSound ? CREATE_UNICODE_ENVIRONMENT : 0, noSound ? (void*)env.data() : nullptr,
+                        dir.empty() ? nullptr : dir.c_str(), &si, &pi)) {
         DWORD e = GetLastError();
         char b[96];
         snprintf(b, sizeof(b), g_app.settings.arabic ? "تعذر تشغيل اللعبة (خطأ %lu)" : "Cannot start the game (error %lu)", e);
@@ -281,7 +308,7 @@ bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string& err
     CloseHandle(pi.hThread);
     if (!track) {  // the trainer: not the game whose exit code we watch
         CloseHandle(pi.hProcess);
-        Log("started %s pid %lu", exe.c_str(), pid);
+        Log("started %s pid %lu%s", exe.c_str(), pid, noSound ? " (without sound, so the game keeps it)" : "");
         return true;
     }
     if (g_launchProc) CloseHandle(g_launchProc);

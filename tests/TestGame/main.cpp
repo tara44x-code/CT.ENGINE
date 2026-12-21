@@ -54,6 +54,9 @@ int main(int argc, char** argv) {
     p->stats->runSpeed = 2.5f;
     g_data.player = p;
 
+    if (const char* out = getenv("CT_TEST_ENV_OUT")) {  // the launch test checks what a started program receives
+        if (FILE* f = fopen(out, "w")) { const char* v = getenv("WINEDLLOVERRIDES"); fprintf(f, "%s", v ? v : ""); fclose(f); }
+    }
     SetConsoleOutputCP(CP_UTF8);
     printf("CT.ENGINE TestGame - PID %lu\n", GetCurrentProcessId());
     printf("Open CT.ENGINE, load TestGame.CT and toggle the cheats.\n\n");

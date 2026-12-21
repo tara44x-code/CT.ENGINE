@@ -285,6 +285,35 @@ int RunLaunchTest(App& a, const std::wstring& exePath, const std::wstring& logPa
             Ticks(a, 2);
         }
     }
+    {   // a trainer started without sound gets Wine's sound drivers switched off; other settings stay
+        std::wstring out = ExeDir() + L"\\envtest.txt";
+        DeleteFileW(out.c_str());
+        SetEnvironmentVariableW(L"CT_TEST_ENV_OUT", out.c_str());
+        SetEnvironmentVariableW(L"WINEDLLOVERRIDES", L"d3d9=n");
+        unsigned long tpid = 0;
+        std::string e;
+        Expect(PlatformLaunch(exe, tpid, e, false, true), "started a program without sound");
+        std::string got;
+        for (int i = 0; i < 50 && got.empty(); i++) {
+            Sleep(100);
+            if (FILE* f = _wfopen(out.c_str(), L"rb")) { char b[512] = {0}; fread(b, 1, sizeof(b) - 1, f); fclose(f); got = b; }
+        }
+        Log("  it received WINEDLLOVERRIDES=%s", got.c_str());
+        Expect(got == "d3d9=n;winealsa.drv,winepulse.drv,wineoss.drv,winecoreaudio.drv=", "it receives the sound drivers off, and the old overrides stay");
+        PlatformKillProcess(tpid);
+        DeleteFileW(out.c_str());
+        Expect(PlatformLaunch(exe, tpid, e, false, false), "started a program normally");
+        got.clear();
+        for (int i = 0; i < 50 && got.empty(); i++) {
+            Sleep(100);
+            if (FILE* f = _wfopen(out.c_str(), L"rb")) { char b[512] = {0}; size_t n = fread(b, 1, sizeof(b) - 1, f); fclose(f); got = n ? b : "(empty)"; }
+        }
+        Expect(got == "d3d9=n", "without the option nothing changes");
+        PlatformKillProcess(tpid);
+        SetEnvironmentVariableW(L"CT_TEST_ENV_OUT", nullptr);
+        SetEnvironmentVariableW(L"WINEDLLOVERRIDES", nullptr);
+        DeleteFileW(out.c_str());
+    }
     {   // trainer guard: the game replaces its process; the trainer must follow it, not stay on the dead one
         std::wstring fake = ExeDir() + L"\\FakeTrainer.exe";
         CopyFileW(exePath.c_str(), fake.c_str(), FALSE);

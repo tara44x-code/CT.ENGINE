@@ -33,6 +33,7 @@ void Settings::Load() {
     autoInstall = GetInt(L"auto_install", 0) != 0;
     codeRefresh = GetInt(L"code_refresh", RunningUnderWine() ? 1 : 0) != 0;
     autoReport = GetInt(L"auto_report", 1) != 0;
+    trainerMute = GetInt(L"trainer_mute", RunningUnderWine() ? 1 : 0) != 0;
     startWithWindows = GetInt(L"start_with_windows", 0) != 0;
     notify = GetInt(L"notify", 1) != 0;
     panelTopmost = GetInt(L"panel_topmost", 1) != 0;
@@ -74,6 +75,7 @@ void Settings::Save() const {
     PutInt(L"auto_install", autoInstall);
     PutInt(L"code_refresh", codeRefresh);
     PutInt(L"auto_report", autoReport);
+    PutInt(L"trainer_mute", trainerMute);
     PutInt(L"start_with_windows", startWithWindows);
     PutInt(L"notify", notify);
     PutInt(L"panel_topmost", panelTopmost);

@@ -531,8 +531,15 @@ void DrawTrainerKeys(ImDrawList* dl, float cw, bool rtl) {
         A->settings.autoReport = !A->settings.autoReport;
         A->settingsDirty = true;
     }
+    TextStart(dl, fl, 0, ay + Sc(206), A->fontRegular, 12.5f, kText, A->Tr("شغّل التراينر بدون صوت", "Start the trainer without sound"));
+    TextStart(dl, fl, 0, ay + Sc(224), A->fontRegular, 10.5f, kMuted, A->Tr("حتى ما ياخذ صوت اللعبة (GameNative)", "So it cannot take the game's sound (GameNative)"));
+    if (Toggle("##tmute", ImVec2(fl.End(0, Sc(46)), ay + Sc(206)), A->settings.trainerMute, true, 46, 26)) {
+        A->settings.trainerMute = !A->settings.trainerMute;
+        A->settingsDirty = true;
+        if (A->TrainerRunning()) A->Toast(A->settings.arabic ? "ينطبق من التشغيل الجاي للتراينر" : "Applies the next time the trainer starts");
+    }
     ImGui::SetCursorScreenPos(fp);
-    ImGui::Dummy(ImVec2(cw, Sc(294)));
+    ImGui::Dummy(ImVec2(cw, Sc(336)));
 }
 
 void DrawCheatList(float W, float y, float h) {

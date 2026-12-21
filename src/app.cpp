@@ -720,6 +720,9 @@ std::vector<std::string> App::Diagnose() {
             sent++;
             if (l.find("trainer_running=0") != std::string::npos) notRunning++;
         }
+        if (trainerPid && settings.trainerMute && trainerPid != trainerOwnPid)
+            f.push_back(ar ? "التراينر مشغّل من برا البرنامج، فخيار «التراينر بدون صوت» ما انطبق عليه. إذا صوت اللعبة راح: سدّه وخلّي البرنامج يشغّله"
+                           : "The trainer was started outside CT.ENGINE, so \"trainer without sound\" did not apply. If the game lost its sound, close it and let CT.ENGINE start it");
         if (trainerQuickExits > 0)
             f.push_back(ar ? "التراينر انسد لحاله خلال ثواني من تشغيله. جرّب تشغّله بنفسك بعد ما تدخل اللعبة، أو شوف إذا يحتاج ملفات ناقصة"
                            : "The trainer closed by itself seconds after it started. Try starting it yourself once inside the game, or check for missing files");
@@ -827,8 +830,8 @@ std::string App::BuildReport() {
         }
     }
     r += "\r\n[trainer]\r\n";
-    snprintf(b, sizeof(b), "path=%s running=%d auto_start=%d auto_seq=%d screen_keys=%d seq=%d done=%zu/%zu delay=%d gap=%d\r\n", trainer.path.c_str(), TrainerRunning() ? 1 : 0,
-             trainer.autoStart ? 1 : 0, trainer.autoSeq ? 1 : 0, trainer.screenKeys ? 1 : 0, (int)seq, seqDone, seqTotal, settings.trainerDelay, settings.trainerGap);
+    snprintf(b, sizeof(b), "path=%s running=%d mute=%d started_by_us=%d auto_start=%d auto_seq=%d screen_keys=%d seq=%d done=%zu/%zu delay=%d gap=%d\r\n", trainer.path.c_str(), TrainerRunning() ? 1 : 0, settings.trainerMute ? 1 : 0,
+             trainerPid && trainerPid == trainerOwnPid ? (trainerOwnMuted ? 2 : 1) : 0, trainer.autoStart ? 1 : 0, trainer.autoSeq ? 1 : 0, trainer.screenKeys ? 1 : 0, (int)seq, seqDone, seqTotal, settings.trainerDelay, settings.trainerGap);
     r += b;
     {
         int seen = 0, tr = 0, last = 0;
@@ -926,7 +929,9 @@ void App::StartTrainer() {
     if (TrainerRunning()) return;
     unsigned long pid = 0;
     std::string err;
-    if (PlatformLaunch(trainer.path, pid, err, false)) {
+    if (PlatformLaunch(trainer.path, pid, err, false, settings.trainerMute)) {
+        trainerOwnPid = pid;
+        trainerOwnMuted = settings.trainerMute;
         Toast(std::string(settings.arabic ? "تم تشغيل التراينر: " : "Trainer started: ") + BaseName(trainer.path));
     } else {
         Toast(err);
