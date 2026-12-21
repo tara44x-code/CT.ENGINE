@@ -716,9 +716,13 @@ std::vector<std::string> App::Diagnose() {
     if (!trainer.path.empty()) {
         int sent = 0, notRunning = 0;
         for (auto& l : pressLog) {
+            if (l.find(" sent=") == std::string::npos) continue;  // events are in the same log
             sent++;
             if (l.find("trainer_running=0") != std::string::npos) notRunning++;
         }
+        if (trainerQuickExits > 0)
+            f.push_back(ar ? "التراينر انسد لحاله خلال ثواني من تشغيله. جرّب تشغّله بنفسك بعد ما تدخل اللعبة، أو شوف إذا يحتاج ملفات ناقصة"
+                           : "The trainer closed by itself seconds after it started. Try starting it yourself once inside the game, or check for missing files");
         int seen = 0, tr = 0, last = 0;
         bool inst = false;
         PlatformTranslatorStats(seen, tr, last, inst);
@@ -1282,7 +1286,9 @@ void App::TickTrainerGuard(double now) {
             staleWarned = false;
             snprintf(b, sizeof(b), "trainer up, pid %lu, game pid %lu", tp, gp);
         } else {
-            snprintf(b, sizeof(b), "trainer closed (pid %lu)", trainerPid);
+            bool quick = now - trainerSince < 5.0;
+            if (quick) trainerQuickExits++;
+            snprintf(b, sizeof(b), "trainer closed (pid %lu)%s", trainerPid, quick ? " by itself after a few seconds" : "");
         }
         TrainerEvent(b);
         trainerPid = tp;

@@ -137,6 +137,7 @@ struct App {
     unsigned long trainerPid = 0, trainerGamePid = 0, seqTrainerPid = 0, lastGamePid = 0;
     double trainerSince = 0, gamePidSince = 0;
     bool staleWarned = false;
+    int trainerQuickExits = 0;  // the trainer closed within seconds of starting
     void TickTrainerGuard(double now);
     // code watch: did the trainer change the game's code, and refresh it for Box64
     CodeWorker codeWorker;        // reads the game on its own thread

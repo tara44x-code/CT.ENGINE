@@ -542,6 +542,20 @@ int main(int argc, char** argv) {
         g_fakeTrainerPid = 0; app.trainerCheckAt = 0; advance(1.2);
         app.trainer = Trainer(); app.trainerPid = 0; app.seq = App::Seq::Idle; app.seqTrainerPid = 0;
     }
+    {   // a trainer that closes by itself right after starting is named in the report; events are not counted as presses
+        auto advance = [&](double sec) { for (double t = 0; t < sec; t += 0.1) { g_time += 0.1; app.Tick(); } };
+        app.trainer.path = "D:\\T.exe"; app.trainer.autoStart = false; app.trainer.autoSeq = false;
+        app.pressLog.clear(); app.trainerQuickExits = 0; app.trainerCheckAt = 0;
+        g_fakeTrainerPid = 0; app.StartTrainer(); advance(1.2);
+        g_fakeTrainerPid = 0; advance(1.2);
+        auto f = app.Diagnose();
+        bool quick = false, wrong = false;
+        for (auto& x : f) { quick = quick || x.find("closed by itself") != std::string::npos || x.find("انسد لحاله") != std::string::npos;
+                            wrong = wrong || x.find("Keys reached") != std::string::npos || x.find("الأزرار وصلت") != std::string::npos; }
+        expect(app.trainerQuickExits == 1 && quick, "a trainer that closes right after starting is reported");
+        expect(!wrong, "no \"keys reached the trainer\" finding when nothing was pressed");
+        app.trainer = Trainer(); app.trainerPid = 0; app.trainerCheckAt = 0; advance(1.2);
+    }
     // the auto presses switch
     app.trainer.autoSeq = false;
     app.seq = App::Seq::Idle;
