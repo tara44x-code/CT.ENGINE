@@ -16,11 +16,13 @@ size_t CodeWatch::Bytes() const {
 }
 
 bool CodeWatch::FindPadding(size_t need, uint64_t& addr) const {
-    for (auto& s : secs_) {
-        size_t run = 0;
-        for (size_t i = 0; i < s.data.size(); i++) {
-            run = s.data[i] == 0xCC ? run + 1 : 0;
-            if (run >= need + 16) { addr = s.addr + i + 1 - run + 8; return true; }  // keep 8 bytes clear on each side
+    for (int fill : {0xCC, 0x00}) {  // filler between functions, or the unused end of the last code page
+        for (auto& s : secs_) {
+            size_t run = 0;
+            for (size_t i = 0; i < s.data.size(); i++) {
+                run = s.data[i] == fill ? run + 1 : 0;
+                if (run >= need + 16) { addr = s.addr + i + 1 - run + 8; return true; }  // keep 8 bytes clear on each side
+            }
         }
     }
     return false;

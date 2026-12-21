@@ -413,8 +413,7 @@ int RunTouchTest(App& a, const std::wstring& exePath, const std::wstring& logPat
         Expect(!(mbi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY)), "code page protection restored (not writable)");
         Sleep(1000);
         Expect(a.proc.Alive(), "the game is still running");
-        const uint8_t cc[5] = {0xCC, 0xCC, 0xCC, 0xCC, 0xCC};
-        a.proc.Write(at, cc, 5);
+        if (!ch.empty()) a.proc.Write(at, ch[0].before, 5);  // put the filler back
         std::vector<CodeChange> none;
         Expect(TouchCodeFromInside(a.proc, none, err), "nothing to touch is fine");
     }
