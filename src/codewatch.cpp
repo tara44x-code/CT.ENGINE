@@ -2,84 +2,178 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
+#include <thread>
 
 #include "codewatch.h"
 #include "memory.h"
 
 void Log(const char* fmt, ...);
 
-size_t CodeWatch::Bytes() const {
-    size_t n = 0;
-    for (auto& s : secs_) n += s.data.size();
-    return n;
-}
+// ---- reading the game (Windows) -------------------------------------------------------------------
+class WinCodeMem : public CodeMem {
+public:
+    explicit WinCodeMem(Process& p) : p_(p) {}
+    bool ReadCode(std::vector<CodeSection>& out, uint64_t& baseOut, std::string& err) override {
+        out.clear();
+        uint64_t base = 0;
+        if (!p_.ModuleBase(p_.Exe(), base) || !base) { err = "main module not found"; return false; }
+        IMAGE_DOS_HEADER dos{};
+        if (!p_.Read(base, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE) { err = "no MZ header"; return false; }
+        DWORD sig = 0;
+        IMAGE_FILE_HEADER fh{};
+        uint64_t nt = base + (uint32_t)dos.e_lfanew;
+        if (!p_.Read(nt, &sig, 4) || sig != IMAGE_NT_SIGNATURE || !p_.Read(nt + 4, &fh, sizeof(fh))) { err = "no PE header"; return false; }
+        uint64_t sh = nt + 4 + sizeof(fh) + fh.SizeOfOptionalHeader;  // same layout for 32-bit and 64-bit games
+        size_t total = 0;
+        for (unsigned i = 0; i < fh.NumberOfSections && i < 96; i++) {
+            IMAGE_SECTION_HEADER s{};
+            if (!p_.Read(sh + i * sizeof(s), &s, sizeof(s))) break;
+            if (!(s.Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
+            size_t size = std::max<size_t>(s.Misc.VirtualSize, s.SizeOfRawData);
+            size = (size + 4095) & ~(size_t)4095;
+            if (!size || total + size > (160u << 20)) continue;  // a sane limit for one game's code
+            CodeSection sec;
+            sec.addr = base + s.VirtualAddress;
+            sec.data.assign(size, 0);
+            // few large reads: under Wine every read briefly stops the game, so fewer is smoother
+            const size_t chunk = 4 << 20;
+            for (size_t off = 0; off < size; off += chunk) {
+                size_t n = std::min(chunk, size - off);
+                if (!p_.Read(sec.addr + off, sec.data.data() + off, n))
+                    for (size_t pg = 0; pg < n; pg += 65536) p_.Read(sec.addr + off + pg, sec.data.data() + off + pg, std::min<size_t>(65536, n - pg));
+                Sleep(4);  // let the game breathe between pieces
+            }
+            total += size;
+            out.push_back(std::move(sec));
+        }
+        baseOut = base;
+        if (out.empty()) { err = "no executable section"; return false; }
+        return true;
+    }
+    bool Read(uint64_t addr, void* buf, size_t n) override { return p_.Read(addr, buf, n); }
+    bool Touch(const std::vector<CodeChange>& ch, std::string& err) override { return TouchCodeFromInside(p_, ch, err); }
 
-bool CodeWatch::FindPadding(size_t need, uint64_t& addr) const {
-    for (int fill : {0xCC, 0x00}) {  // filler between functions, or the unused end of the last code page
-        for (auto& s : secs_) {
-            size_t run = 0;
-            for (size_t i = 0; i < s.data.size(); i++) {
-                run = s.data[i] == fill ? run + 1 : 0;
-                if (run >= need + 16) { addr = s.addr + i + 1 - run + 8; return true; }  // keep 8 bytes clear on each side
+private:
+    Process& p_;
+};
+
+CodeMem* NewGameCodeMem(Process& p) { return new WinCodeMem(p); }
+
+// ---- the tracker on its own thread --------------------------------------------------------------
+struct CodeWorker::Impl {
+    std::thread th;
+    mutable std::mutex mu;
+    std::condition_variable cv;
+    bool quit = false, newGame = false;
+    unsigned long pid = 0;
+    std::vector<CodeSite> sites;
+    std::vector<std::pair<std::string, bool>> presses;
+    CodeReport out;
+    std::atomic<bool> ready{false};
+    std::atomic<size_t> bytes{0};
+    std::atomic<uint64_t> base{0};
+
+    void Run() {
+        Process p;
+        WinCodeMem mem(p);
+        CodeTracker t;
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        for (;;) {
+            bool game = false;
+            unsigned long gp = 0;
+            std::vector<CodeSite> s;
+            std::vector<std::pair<std::string, bool>> pr;
+            {
+                std::unique_lock<std::mutex> l(mu);
+                cv.wait_for(l, std::chrono::milliseconds(200), [&] { return quit || newGame || !presses.empty(); });
+                if (quit) return;
+                game = newGame;
+                newGame = false;
+                gp = pid;
+                s = sites;
+                pr.swap(presses);
+            }
+            CodeReport r;
+            double now = GetTickCount64() / 1000.0;
+            if (game) {
+                ready = false;
+                t.Reset();
+                p.Detach();
+                std::string err;
+                if (gp && p.Attach(gp, err)) {
+                    ULONGLONG t0 = GetTickCount64();
+                    if (t.TakeBaseline(mem, err)) {
+                        t.SetSites(s);
+                        bytes = t.Bytes();
+                        base = t.Base();
+                        ready = true;
+                        char b[160];
+                        snprintf(b, sizeof(b), "code watch: copied %zu KB of game code in %llu ms, %zu known places", t.Bytes() / 1024,
+                                 (unsigned long long)(GetTickCount64() - t0), s.size());
+                        r.lines.push_back(b);
+                    } else {
+                        r.lines.push_back("code watch: cannot read the game code (" + err + ")");
+                    }
+                } else if (gp) {
+                    r.lines.push_back("code watch: cannot open the game (" + err + ")");
+                }
+            }
+            if (t.Ready() && p.Attached() && !p.Alive()) { t.Reset(); ready = false; }
+            for (auto& x : pr) t.Press(x.first, x.second, now);
+            if (t.Ready()) t.Step(mem, now, r);
+            if (!r.lines.empty() || r.changes || r.noChange) {
+                std::lock_guard<std::mutex> l(mu);
+                out.Add(r);
             }
         }
     }
-    return false;
-}
+};
 
-bool CodeWatch::ReadSections(Process& p, std::vector<Sec>& out, std::string& err) {
-    out.clear();
-    uint64_t base = 0;
-    if (!p.ModuleBase(p.Exe(), base) || !base) { err = "main module not found"; return false; }
-    IMAGE_DOS_HEADER dos{};
-    if (!p.Read(base, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE) { err = "no MZ header"; return false; }
-    DWORD sig = 0;
-    IMAGE_FILE_HEADER fh{};
-    uint64_t nt = base + (uint32_t)dos.e_lfanew;
-    if (!p.Read(nt, &sig, 4) || sig != IMAGE_NT_SIGNATURE || !p.Read(nt + 4, &fh, sizeof(fh))) { err = "no PE header"; return false; }
-    uint64_t sh = nt + 4 + sizeof(fh) + fh.SizeOfOptionalHeader;  // same layout for 32-bit and 64-bit games
-    size_t total = 0;
-    for (unsigned i = 0; i < fh.NumberOfSections && i < 96; i++) {
-        IMAGE_SECTION_HEADER s{};
-        if (!p.Read(sh + i * sizeof(s), &s, sizeof(s))) break;
-        if (!(s.Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
-        size_t size = std::max<size_t>(s.Misc.VirtualSize, s.SizeOfRawData);
-        size = (size + 4095) & ~(size_t)4095;
-        if (!size || total + size > (160u << 20)) continue;  // a sane limit for one game's code
-        Sec sec;
-        sec.addr = base + s.VirtualAddress;
-        sec.data.assign(size, 0);
-        const size_t chunk = 1 << 20;
-        for (size_t off = 0; off < size; off += chunk) {
-            size_t n = std::min(chunk, size - off);
-            if (p.Read(sec.addr + off, sec.data.data() + off, n)) continue;
-            for (size_t pg = 0; pg < n; pg += 4096) p.Read(sec.addr + off + pg, sec.data.data() + off + pg, std::min<size_t>(4096, n - pg));
-        }
-        total += size;
-        out.push_back(std::move(sec));
+CodeWorker::CodeWorker() : d_(new Impl) { d_->th = std::thread([this] { d_->Run(); }); }
+CodeWorker::~CodeWorker() {
+    {
+        std::lock_guard<std::mutex> l(d_->mu);
+        d_->quit = true;
     }
-    base_ = base;
-    if (out.empty()) { err = "no executable section"; return false; }
+    d_->cv.notify_all();
+    if (d_->th.joinable()) d_->th.join();
+    delete d_;
+}
+void CodeWorker::SetGame(unsigned long pid, const std::vector<CodeSite>& sites) {
+    {
+        std::lock_guard<std::mutex> l(d_->mu);
+        d_->pid = pid;
+        d_->sites = sites;
+        d_->newGame = true;
+        d_->presses.clear();
+    }
+    d_->cv.notify_all();
+}
+void CodeWorker::Press(const std::string& key, bool refresh) {
+    {
+        std::lock_guard<std::mutex> l(d_->mu);
+        d_->presses.push_back({key, refresh});
+    }
+    d_->cv.notify_all();
+}
+bool CodeWorker::Poll(CodeReport& r) {
+    std::lock_guard<std::mutex> l(d_->mu);
+    if (d_->out.lines.empty() && !d_->out.changes && !d_->out.noChange && d_->out.learned.empty()) return false;
+    r = d_->out;
+    d_->out = CodeReport();
     return true;
 }
-
-bool CodeWatch::Snapshot(Process& p, std::string& err) {
-    if (!ReadSections(p, secs_, err)) { secs_.clear(); return false; }
-    pid_ = p.Pid();
-    return true;
-}
-
-bool CodeWatch::Diff(Process& p, std::vector<CodeChange>& out, std::string& err) {
-    out.clear();
-    if (secs_.empty() || pid_ != p.Pid()) { err = "no baseline for this game"; return false; }
-    std::vector<Sec> now;
-    if (!ReadSections(p, now, err)) return false;
-    for (auto& n : now)
-        for (auto& o : secs_)
-            if (o.addr == n.addr && o.data.size() == n.data.size()) DiffBytes(o.data.data(), n.data.data(), n.data.size(), n.addr, out);
-    secs_ = std::move(now);
-    return true;
+bool CodeWorker::Ready() const { return d_->ready; }
+size_t CodeWorker::Bytes() const { return d_->bytes; }
+uint64_t CodeWorker::Base() const { return d_->base; }
+unsigned long CodeWorker::Pid() const {
+    std::lock_guard<std::mutex> l(d_->mu);
+    return d_->pid;
 }
 
 // DWORD WINAPI Touch(table): rewrite every byte of each range in place (see tools/stubs/*.asm)

@@ -162,8 +162,7 @@ void App::Tick() {
     }
     for (int ti; PlatformTakeTrigger(ti);) PressTrainerKeyFrom((size_t)ti, "screen");
     if (trainerStartAt > 0 && now >= trainerStartAt) { trainerStartAt = -1; StartTrainer(); }
-    if (codeCheckAt[0] > 0 && now >= codeCheckAt[0]) { codeCheckAt[0] = -1; CheckCode(false); }
-    if (codeCheckAt[1] > 0 && now >= codeCheckAt[1]) { codeCheckAt[1] = -1; CheckCode(true); }
+    TickCodeWatch(now);
     if (settings.autoReport) {
         if (proc.Attached() && trainerPid && now - lastAutoReport > 60.0 && autoReportAt < 0) ScheduleAutoReport(0);  // every minute while playing
         if (autoReportAt > 0 && now >= autoReportAt) {
@@ -837,13 +836,13 @@ std::string App::BuildReport() {
     for (size_t i = 0; i < trainer.keys.size(); i++) {
         const TrainerKey& k = trainer.keys[i];
         int t = TriggerOf(i);
-        snprintf(b, sizeof(b), "  key%zu %-12s screen=%-4s auto=%d \"%s\"\r\n", i, k.vk ? HotkeyName(k.vk, k.mods).c_str() : "-", t ? HotkeyName(t, 0).c_str() : "-", k.autoPress ? 1 : 0,
-                 k.name.c_str());
+        snprintf(b, sizeof(b), "  key%zu %-12s screen=%-4s auto=%d now=%-3s \"%s\"\r\n", i, k.vk ? HotkeyName(k.vk, k.mods).c_str() : "-", t ? HotkeyName(t, 0).c_str() : "-",
+                 k.autoPress ? 1 : 0, KeyIsOn(i) ? "on" : "off", k.name.c_str());
         r += b;
     }
-    snprintf(b, sizeof(b), "code watch: baseline=%zu KB base=0x%llX changes_found=%d no_change=%d refresh=%d done=%d failed=%d bits=%d\r\n",
-             codeWatch.Bytes() / 1024, (unsigned long long)codeWatch.Base(), codeChanges, codeNoChange, settings.codeRefresh ? 1 : 0, codeTouches, codeTouchFails,
-             proc.Attached() ? (proc.Is64() ? 64 : 32) : 0);
+    snprintf(b, sizeof(b), "code watch: ready=%d baseline=%zu KB base=0x%llX known_places=%d changes_found=%d no_change=%d refresh=%d done=%d failed=%d bits=%d\r\n",
+             codeWorker.Ready() ? 1 : 0, codeWorker.Bytes() / 1024, (unsigned long long)codeWorker.Base(), codeSitesKnown, codeChanges, codeNoChange,
+             settings.codeRefresh ? 1 : 0, codeTouches, codeTouchFails, proc.Attached() ? (proc.Is64() ? 64 : 32) : 0);
     r += b;
     {
         std::string em = PlatformEmulatorInfo();
@@ -937,22 +936,28 @@ void App::PressTrainerKeyFrom(size_t i, const char* source) {
     const TrainerKey k = trainer.keys[i];
     bool running = TrainerRunning();
     std::string front = PlatformForegroundTitle();
-    CodeBeforePress(HotkeyName(k.vk, k.mods) + " \"" + k.name + "\"");
+    if (keyOn.size() != trainer.keys.size()) keyOn.assign(trainer.keys.size(), false);
+    bool wasOn = keyOn[i];
     bool sent = PlatformSendKey(k.vk, k.mods);
-    if (proc.Attached() && codeWatch.Has()) {  // look at the game's code shortly after (trainers patch within a second or two)
-        double t = PlatformTime();
-        codeCheckAt[0] = t + 1.5;
-        codeCheckAt[1] = t + 4.0;
+    if (sent && running) {
+        if (k.vk == 0x24 && k.mods == 0) keyOn.assign(keyOn.size(), false);  // Home: FLiNG "disable all"
+        else keyOn[i] = !wasOn;
     }
+    if (codeWorker.Ready()) codeWorker.Press(HotkeyName(k.vk, k.mods) + " \"" + k.name + "\"" + (wasOn ? " (off)" : ""), settings.codeRefresh);
     char b[400];
-    snprintf(b, sizeof(b), "%.1fs  %-6s  %-10s  \"%s\"  sent=%d trainer_running=%d game=%s front=\"%s\"", PlatformTime(), source, HotkeyName(k.vk, k.mods).c_str(), k.name.c_str(),
-             sent ? 1 : 0, running ? 1 : 0, proc.Attached() ? proc.Exe().c_str() : "-", front.c_str());
+    snprintf(b, sizeof(b), "%.1fs  %-6s  %-10s  \"%s\"  now=%s sent=%d trainer_running=%d game=%s front=\"%s\"", PlatformTime(), source, HotkeyName(k.vk, k.mods).c_str(),
+             k.name.c_str(), KeyIsOn(i) ? "on" : "off", sent ? 1 : 0, running ? 1 : 0, proc.Attached() ? proc.Exe().c_str() : "-", front.c_str());
     pressLog.push_back(b);
     if (pressLog.size() > 60) pressLog.erase(pressLog.begin());
     PlatformLog(std::string("trainer press: ") + b);
     ScheduleAutoReport(6.0);  // after the code checks
     bool ar = settings.arabic;
-    Toast(std::string(ar ? "ضغط " : "Pressed ") + HotkeyName(k.vk, k.mods) + "  ·  " + k.name + (running ? "" : (ar ? "  (التراينر مو شغال)" : "  (trainer not running)")));
+    std::string state = !running ? (ar ? "  (التراينر مو شغال)" : "  (trainer not running)") : KeyIsOn(i) ? (ar ? "  · تشغيل" : "  · on") : (ar ? "  · إطفاء" : "  · off");
+    Toast(std::string(ar ? "ضغط " : "Pressed ") + HotkeyName(k.vk, k.mods) + "  ·  " + k.name + state);
+    if (wasOn && running && RunningUnderWine() && !(k.vk == 0x24 && k.mods == 0)) {  // switching off can close the game under Box64
+        Toast(ar ? "انطفى. بـ Winlator الإطفاء ممكن يسد اللعبة، الأحسن تعيد المرحلة بدال الإطفاء" : "Switched off. In Winlator switching off can close the game; restarting the level is safer");
+        toastUntil = PlatformTime() + 6;
+    }
 }
 
 // FLiNG keys on Winlator's screen buttons: 0-9 -> Num0-Num9, F1-F10 -> Ctrl+Num1..Ctrl+Num0
@@ -1151,7 +1156,10 @@ void App::TickTrainerSequence(double now) {
     if (seqKeys.empty()) { seq = Seq::Done; return; }
     size_t i = seqKeys.front();
     seqKeys.erase(seqKeys.begin());
-    if (i < trainer.keys.size()) {
+    if (i < trainer.keys.size() && KeyIsOn(i)) {  // already on (pressed by hand): pressing again would switch it off
+        seqDone++;
+        PlatformLog("trainer sequence: " + trainer.keys[i].name + " is already on, not pressed");
+    } else if (i < trainer.keys.size()) {
         const TrainerKey k = trainer.keys[i];
         PressTrainerKeyFrom(i, "auto");
         seqDone++;
@@ -1278,6 +1286,7 @@ void App::TickTrainerGuard(double now) {
         }
         TrainerEvent(b);
         trainerPid = tp;
+        keyOn.assign(trainer.keys.size(), false);  // a new trainer starts with every option off
     }
     if (tp && gp && !trainerGamePid) trainerGamePid = gp;
     // stale: the trainer belongs to a game process that is gone, while the game runs on in a new one
@@ -1307,52 +1316,34 @@ void App::TickTrainerGuard(double now) {
 }
 
 // ---- code watch ----------------------------------------------------------------------------------
-void App::CodeBeforePress(const std::string& keyName) {
-    if (!proc.Attached()) return;
-    if (codeCheckAt[0] > 0 || codeCheckAt[1] > 0) {  // the previous press has not been looked at yet: do it now
-        codeCheckAt[0] = codeCheckAt[1] = -1;
-        CheckCode(true);
+// The baseline is taken once the trainer runs and the game has been steady for a while (not at the first
+// press, so a press never waits for it). Everything heavy runs on the worker's thread.
+void App::TickCodeWatch(double now) {
+    unsigned long gp = proc.Attached() ? proc.Pid() : 0;
+    bool want = gp && trainerPid && now - gamePidSince >= 5.0;
+    if (want && codeGamePid != gp) {
+        codeGamePid = gp;
+        auto saved = settings.LoadCodeSites(proc.Exe());
+        std::vector<CodeSite> sites;
+        for (auto& x : saved) { CodeSite c; c.rva = x.first; c.len = x.second; sites.push_back(c); }
+        codeSitesKnown = (int)sites.size();
+        codeWorker.SetGame(gp, sites);
+    } else if (!gp && codeGamePid) {
+        codeGamePid = 0;
+        codeWorker.SetGame(0, {});
     }
-    codeKey = keyName;
-    codeKeyChanged = false;
-    if (!codeWatch.Has() || codeWatch.Pid() != proc.Pid()) {
-        std::string err;
-        double t0 = PlatformTime();
-        if (codeWatch.Snapshot(proc, err)) {
-            char b[160];
-            snprintf(b, sizeof(b), "code watch: copied %zu KB of game code in %.0f ms", codeWatch.Bytes() / 1024, (PlatformTime() - t0) * 1000);
-            TrainerEvent(b);
-        } else {
-            TrainerEvent("code watch: cannot read the game code (" + err + ")");
-        }
-    }
-}
-
-void App::CheckCode(bool final) {
-    if (!proc.Attached() || !codeWatch.Has()) return;
-    std::vector<CodeChange> ch;
-    std::string err;
-    if (!codeWatch.Diff(proc, ch, err)) { TrainerEvent("code watch: " + err); return; }
-    if (!ch.empty()) {
-        codeKeyChanged = true;
-        codeChanges++;
-        size_t bytes = 0;
-        for (auto& c : ch) bytes += c.len;
-        char b[200];
-        snprintf(b, sizeof(b), "code   %s: the trainer changed the game code, %zu places, %zu bytes", codeKey.c_str(), ch.size(), bytes);
-        TrainerEvent(b);
-        for (size_t i = 0; i < ch.size() && i < 4; i++) TrainerEvent("         " + DescribeChange(ch[i], codeWatch.Base()));
-        if (settings.codeRefresh) {
-            std::string terr;
-            double t0 = PlatformTime();
-            bool ok = TouchCodeFromInside(proc, ch, terr);
-            ok ? codeTouches++ : codeTouchFails++;
-            snprintf(b, sizeof(b), "code   refresh from inside the game: %s (%.0f ms) %s", ok ? "done" : "failed", (PlatformTime() - t0) * 1000, terr.c_str());
-            TrainerEvent(b);
-        }
-    } else if (final && !codeKeyChanged) {
-        codeNoChange++;
-        TrainerEvent("code   " + codeKey + ": no change in the game code (the trainer changed only values, or it is not working on this game)");
+    CodeReport r;
+    if (!codeWorker.Poll(r)) return;
+    for (auto& l : r.lines) TrainerEvent(l);
+    codeChanges += r.changes;
+    codeTouches += r.touchOk;
+    codeTouchFails += r.touchFail;
+    codeNoChange += r.noChange;
+    if (!r.learned.empty() && proc.Attached()) {  // remember the places for the next time this game runs
+        auto saved = settings.LoadCodeSites(proc.Exe());
+        for (auto& c : r.learned) saved.push_back({c.rva, c.len});
+        settings.SaveCodeSites(proc.Exe(), saved);
+        codeSitesKnown = (int)saved.size();
     }
 }
 

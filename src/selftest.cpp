@@ -390,20 +390,26 @@ int RunTouchTest(App& a, const std::wstring& exePath, const std::wstring& logPat
     Expect(att, "attached");
     if (!att) { fclose(g_log); return 1; }
     Log("  game is %d-bit", a.proc.Is64() ? 64 : 32);
-    CodeWatch w;
-    Expect(w.Snapshot(a.proc, err), "game code copied");
-    Log("  code: %zu KB at base 0x%llX %s", w.Bytes() / 1024, (unsigned long long)w.Base(), err.c_str());
+    CodeMem* mem = NewGameCodeMem(a.proc);
+    CodeTracker w;
+    DWORD t0 = GetTickCount();
+    Expect(w.TakeBaseline(*mem, err), "game code copied");
+    Log("  code: %zu KB at base 0x%llX in %lu ms %s", w.Bytes() / 1024, (unsigned long long)w.Base(), GetTickCount() - t0, err.c_str());
     uint64_t at = 0;
     Expect(w.FindPadding(16, at), "found filler bytes to patch");
     if (at) {
+        uint8_t orig[5] = {};
+        a.proc.Read(at, orig, 5);
         const uint8_t nop[5] = {0x90, 0x90, 0x90, 0x90, 0x90};
+        CodeReport r;
+        w.Press("test-on", true, 0);
         Expect(a.proc.Write(at, nop, 5), "patched 5 bytes from outside (like a trainer)");
-        std::vector<CodeChange> ch;
-        Expect(w.Diff(a.proc, ch, err) && ch.size() == 1 && ch[0].addr == at && ch[0].len == 5, "the code watch finds exactly that patch");
-        if (!ch.empty()) Log("  %s", DescribeChange(ch[0], w.Base()).c_str());
-        bool ok = TouchCodeFromInside(a.proc, ch, err);
-        Log("  touch: %s %s", ok ? "ok" : "failed", err.c_str());
-        Expect(ok, "the game rewrote the bytes from inside (remote thread finished, returned 0)");
+        w.Step(*mem, 1.0, r);
+        Expect(r.changes == 0, "unknown place: not seen before the full scan");
+        w.Step(*mem, CodeTracker::kFirstScan + 0.1, r);
+        for (auto& l : r.lines) Log("  %s", l.c_str());
+        Expect(r.changes == 1 && r.touchOk == 1 && r.touchFail == 0, "full scan finds the patch and the game rewrites it from inside");
+        Expect(r.learned.size() == 1 && r.learned[0].rva == (uint32_t)(at - w.Base()), "the place is learned for next time");
         uint8_t back[5] = {};
         a.proc.Read(at, back, 5);
         Expect(memcmp(back, nop, 5) == 0, "the bytes are unchanged by the touch");
@@ -411,12 +417,34 @@ int RunTouchTest(App& a, const std::wstring& exePath, const std::wstring& logPat
         VirtualQueryEx((HANDLE)a.proc.NativeHandle(), (void*)(uintptr_t)at, &mbi, sizeof(mbi));
         Log("  page protection after: 0x%lX", mbi.Protect);
         Expect(!(mbi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY)), "code page protection restored (not writable)");
-        Sleep(1000);
+        // switching off: the trainer puts the old bytes back; the known place is caught at once
+        CodeReport r2;
+        w.Press("test-off", true, 20);
+        a.proc.Write(at, orig, 5);
+        w.Step(*mem, 20.0, r2);
+        for (auto& l : r2.lines) Log("  %s", l.c_str());
+        Expect(r2.changes == 1 && r2.touchOk == 1, "switch off is caught at the known place right away and refreshed");
+        Sleep(500);
         Expect(a.proc.Alive(), "the game is still running");
-        if (!ch.empty()) a.proc.Write(at, ch[0].before, 5);  // put the filler back
-        std::vector<CodeChange> none;
-        Expect(TouchCodeFromInside(a.proc, none, err), "nothing to touch is fine");
+        // the worker thread end to end: baseline by itself, a press, a patch, a refresh
+        {
+            CodeWorker cw;
+            cw.SetGame(pid, {});
+            for (int i = 0; i < 100 && !cw.Ready(); i++) Sleep(100);
+            Expect(cw.Ready() && cw.Bytes() == w.Bytes(), "worker thread copied the game code");
+            cw.Press("worker", true);
+            Sleep(300);
+            a.proc.Write(at, nop, 5);
+            CodeReport all, part;
+            for (int i = 0; i < 140 && all.touchOk == 0; i++) { Sleep(100); if (cw.Poll(part)) all.Add(part); }
+            for (auto& l : all.lines) Log("  worker: %s", l.c_str());
+            Expect(all.changes >= 1 && all.touchOk >= 1, "worker found and refreshed the patch in the background");
+            a.proc.Write(at, orig, 5);
+            cw.SetGame(0, {});
+        }
+        Expect(a.proc.Alive(), "the game is still running at the end");
     }
+    delete mem;
     HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
     if (h) { TerminateProcess(h, 0); CloseHandle(h); }
     Log("%s: %d failure(s)", g_fails ? "FAILED" : "ALL PASSED", g_fails);

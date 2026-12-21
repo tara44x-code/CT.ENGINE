@@ -197,8 +197,82 @@ static void TestCodeDiff() {
     CHECK(out.size() == 50 && out[1].addr == 20);
 }
 
+struct FakeMem : CodeMem {
+    std::vector<uint8_t> code = std::vector<uint8_t>(8192, 0xCC);
+    uint64_t addr = 0x401000;
+    int fullReads = 0, siteReads = 0, touches = 0;
+    std::vector<CodeChange> lastTouch;
+    bool ReadCode(std::vector<CodeSection>& out, uint64_t& base, std::string&) override {
+        fullReads++;
+        out.clear();
+        CodeSection s;
+        s.addr = addr;
+        s.data = code;
+        out.push_back(s);
+        base = 0x400000;
+        return true;
+    }
+    bool Read(uint64_t a, void* buf, size_t n) override {
+        siteReads++;
+        if (a < addr || a + n > addr + code.size()) return false;
+        memcpy(buf, code.data() + (a - addr), n);
+        return true;
+    }
+    bool Touch(const std::vector<CodeChange>& ch, std::string&) override { touches++; lastTouch = ch; return true; }
+};
+
+static void TestCodeTracker() {
+    FakeMem m;
+    CodeTracker t;
+    std::string err;
+    CHECK(t.TakeBaseline(m, err) && t.Bytes() == 8192 && m.fullReads == 1);
+    CodeReport r;
+    auto run = [&](double from, double to) { for (double x = from; x <= to + 1e-9; x += 0.2) t.Step(m, x, r); };
+    // 1) first press: the trainer patches 5 s later at a place nobody knows yet -> found by the 8 s scan
+    t.Press("Num1", true, 0);
+    run(0, 4.8);
+    m.code[0x100] = 0xE9; m.code[0x101] = 0x22; m.code[0x104] = 0x90;
+    run(5, 9);
+    CHECK(r.changes == 1 && m.touches == 1 && m.fullReads == 2 && r.learned.size() == 1);
+    CHECK(!r.learned.empty() && r.learned[0].rva == 0x1100 && r.learned[0].len == 16);
+    CHECK(!t.Watching());
+    // 2) the same place again (switch off restores the bytes): caught by the quick check within 0.4 s, no full read
+    int full = m.fullReads;
+    t.Press("Num1", true, 20);
+    m.code[0x100] = 0xCC; m.code[0x101] = 0xCC; m.code[0x104] = 0xCC;
+    run(20, 20.4);
+    CHECK(r.changes == 2 && m.touches == 2 && m.fullReads == full);
+    CHECK(m.lastTouch.size() == 1 && m.lastTouch[0].addr == 0x401100);
+    run(20.6, 28.2);  // its 8 s scan still runs once (another place may come), then the watch ends
+    CHECK(m.fullReads == full + 1 && !t.Watching());
+    // 3) a press that changes no code: two scans (8 s and 18 s), then "no change"
+    full = m.fullReads;
+    t.Press("Num5", true, 40);
+    run(40, 58.2);
+    CHECK(r.noChange == 1 && m.fullReads == full + 2 && !t.Watching() && m.touches == 2);
+    // 4) very late patch (10 s): missed by the 8 s scan, found by the 18 s one
+    t.Press("Num7", true, 60);
+    run(60, 69.8);
+    m.code[0x900] = 0xE9;
+    run(70, 78.2);
+    CHECK(r.changes == 3 && m.touches == 3 && r.noChange == 1);
+    // refresh switched off: found, not touched
+    t.Press("Num4", false, 90);
+    m.code[0x1500] = 0x11;
+    run(90, 98.2);
+    CHECK(r.changes == 4 && m.touches == 3);
+    // the report lines name the key and how it was found
+    bool known = false, late = false;
+    for (auto& l : r.lines) {
+        known = known || (l.find("Num1") != std::string::npos && l.find("known place") != std::string::npos);
+        late = late || (l.find("Num7") != std::string::npos && l.find("full scan, 18 s") != std::string::npos);
+    }
+    CHECK(known && late);
+}
+
 int main(int argc, char** argv) {
     TestCodeDiff();
+    TestCodeTracker();
     TestXml();
     TestCt();
     TestArabic();

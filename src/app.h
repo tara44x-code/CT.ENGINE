@@ -139,13 +139,13 @@ struct App {
     bool staleWarned = false;
     void TickTrainerGuard(double now);
     // code watch: did the trainer change the game's code, and refresh it for Box64
-    CodeWatch codeWatch;
-    double codeCheckAt[2] = {-1, -1};
-    std::string codeKey;          // the trainer key the pending check belongs to
-    bool codeKeyChanged = false;
-    int codeChanges = 0, codeTouches = 0, codeTouchFails = 0, codeNoChange = 0;
-    void CodeBeforePress(const std::string& keyName);
-    void CheckCode(bool final);
+    CodeWorker codeWorker;        // reads the game on its own thread
+    unsigned long codeGamePid = 0;
+    int codeChanges = 0, codeTouches = 0, codeTouchFails = 0, codeNoChange = 0, codeSitesKnown = 0;
+    void TickCodeWatch(double now);
+    // which trainer options are on (presses since this trainer started; Home switches all off)
+    std::vector<bool> keyOn;
+    bool KeyIsOn(size_t i) const { return i < keyOn.size() && keyOn[i]; }
     // the CT error file, written by itself (no button needed while the game is in front)
     double autoReportAt = -1, lastAutoReport = -1e9;
     bool autoReportToldUser = false;

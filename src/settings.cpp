@@ -201,3 +201,24 @@ void ApplyStartWithWindows(bool on) {
     }
     RegCloseKey(k);
 }
+
+std::vector<std::pair<uint32_t, uint32_t>> Settings::LoadCodeSites(const std::string& game) const {
+    std::vector<std::pair<uint32_t, uint32_t>> out;
+    std::wstring sec = L"codesites " + ToWide(game);
+    int n = atoi(GetStr(sec.c_str(), L"count").c_str());
+    for (int i = 0; i < n && i < 64; i++) {
+        unsigned r = 0, l = 0;
+        if (sscanf(GetStr(sec.c_str(), (L"s" + std::to_wstring(i)).c_str()).c_str(), "%x:%u", &r, &l) == 2 && l) out.push_back({r, l});
+    }
+    return out;
+}
+
+void Settings::SaveCodeSites(const std::string& game, const std::vector<std::pair<uint32_t, uint32_t>>& s) const {
+    std::wstring sec = L"codesites " + ToWide(game);
+    PutStr(sec.c_str(), L"count", std::to_string(s.size()));
+    for (size_t i = 0; i < s.size(); i++) {
+        char b[40];
+        snprintf(b, sizeof(b), "%X:%u", s[i].first, s[i].second);
+        PutStr(sec.c_str(), (L"s" + std::to_wstring(i)).c_str(), b);
+    }
+}

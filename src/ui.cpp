@@ -456,8 +456,10 @@ void DrawTrainerKeys(ImDrawList* dl, float cw, bool rtl) {
         std::string sub;
         if (trig && A->trainer.screenKeys) sub = std::string(ar ? "زر الشاشة " : "screen ") + HotkeyName(trig, 0);
         if (k.autoPress) sub += std::string(sub.empty() ? "" : "  ·  ") + (ar ? "تلقائي" : "auto");
+        bool on = A->KeyIsOn(i) && A->trainerPid;
+        if (on) sub = std::string(ar ? "شغال" : "ON") + (sub.empty() ? "" : "  ·  " + sub);
         if (sub.empty()) sub = ar ? "اضغط الاسم حتى تغيّره" : "tap the name to edit";
-        TextStart(dl, in, 0, p.y + Sc(33), A->fontRegular, 11.5f, k.autoPress ? 0xFFC857 : trig ? 0x7FE7FF : kMuted, A->Vis(Fit(sub, A->fontRegular, 11.5f, maxw)));
+        TextStart(dl, in, 0, p.y + Sc(33), A->fontRegular, 11.5f, on ? kGreen : k.autoPress ? 0xFFC857 : trig ? 0x7FE7FF : kMuted, A->Vis(Fit(sub, A->fontRegular, 11.5f, maxw)));
         if (Hit("##tname", ImVec2(rtl ? in.r - maxw : in.l, p.y), ImVec2(maxw, rh))) {
             A->editTrainerKey = (int)i;
             snprintf(A->editBuf, sizeof(A->editBuf), "%s", k.name.c_str());

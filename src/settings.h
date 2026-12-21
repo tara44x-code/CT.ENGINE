@@ -1,6 +1,8 @@
 // CT.ENGINE - settings saved in CT.ENGINE.ini next to the program
 #pragma once
+#include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct LibraryGame {
@@ -61,6 +63,9 @@ struct Settings {
     // trainer remembered per game (by game exe name; "global" when no game is known)
     bool LoadTrainer(const std::string& game, Trainer& t) const;
     void SaveTrainer(const std::string& game, const Trainer& t) const;
+    // places in a game's code that its trainer patches (learned by the code watch), "rva:len"
+    std::vector<std::pair<uint32_t, uint32_t>> LoadCodeSites(const std::string& game) const;
+    void SaveCodeSites(const std::string& game, const std::vector<std::pair<uint32_t, uint32_t>>& s) const;
     bool LoadArmed(const std::string& ctName, const std::string& entryKey, std::string& value) const;
     void SaveArmed(const std::string& ctName, const std::string& entryKey, bool on, const std::string& value) const;
 };
