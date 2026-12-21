@@ -231,44 +231,57 @@ std::string Updater::Error() {
 
 void Updater::RunCheck() {
     std::string body, err;
-    const wchar_t* api = L"https://api.github.com/repos/" CT_REPO_OWNER L"/" CT_REPO_NAME L"/releases?per_page=1";
+    // the newest few releases: one whose CT.ENGINE.exe is not attached yet (still building) is skipped
+    const wchar_t* api = L"https://api.github.com/repos/" CT_REPO_OWNER L"/" CT_REPO_NAME L"/releases?per_page=6";
     bool ok = HttpGet(api, &body, nullptr, 0, nullptr, err);
     if (!ok && err == "HTTP 401") {  // a token that GitHub refuses: ask like every user does, without one
         Log("update check: token refused, asking without it");
         body.clear(); err.clear();
         ok = HttpGet(api, &body, nullptr, 0, nullptr, err, false);
     }
-    std::string tag = ok ? JsonValue(body, "tag_name") : "";
+    // each release object starts with "url" then "assets_url" (assets themselves have no assets_url)
+    std::vector<size_t> starts;
+    for (size_t q = 0; ok && (q = body.find("\"assets_url\"", q)) != std::string::npos; q += 12) starts.push_back(q);
+    std::string tag, assetUrl, digest, release;
+    long long size = 0;
+    for (size_t r = 0; r < starts.size(); r++) {
+        size_t end = r + 1 < starts.size() ? starts[r + 1] : body.size();
+        std::string rel = body.substr(starts[r], end - starts[r]);
+        std::string t = JsonValue(rel, "tag_name");
+        if (t.empty() || JsonValue(rel, "draft") == "true") continue;
+        size_t p = 0;
+        for (;;) {
+            size_t at = 0;
+            std::string u = JsonValue(rel, "browser_download_url", p, &at);
+            if (u.empty()) break;
+            p = at + 10;
+            if (u.size() >= 14 && u.compare(u.size() - 14, 14, "/CT.ENGINE.exe") == 0) {
+                assetUrl = u;
+                size_t start = at > 0 ? rel.rfind("\"browser_download_url\"", at - 1) : std::string::npos;  // previous asset's end
+                if (start == std::string::npos) start = rel.find("\"assets\"");
+                if (start == std::string::npos) start = 0;
+                size_t sat = 0;
+                std::string sz = JsonValue(rel, "size", start, &sat);
+                if (sat < at) size = atoll(sz.c_str());
+                size_t dat = 0;
+                std::string dg = JsonValue(rel, "digest", start, &dat);
+                if (dat < at && dg.rfind("sha256:", 0) == 0) digest = dg.substr(7);
+                break;
+            }
+        }
+        if (assetUrl.empty()) { Log("update check: %s has no CT.ENGINE.exe yet, skipped", t.c_str()); continue; }
+        tag = t;
+        release = rel;
+        break;
+    }
     if (tag.empty()) {
         std::lock_guard<std::mutex> l(mu_);
-        error_ = err.empty() ? "no release found" : err;
+        error_ = err.empty() ? "no release with CT.ENGINE.exe" : err;
         Log("update check failed: %s", error_.c_str());
         state_ = Failed;
         return;
     }
-    // the CT.ENGINE.exe asset: its fields (size, digest) come before its browser_download_url
-    std::string assetUrl, digest;
-    long long size = 0;
-    size_t p = 0;
-    for (;;) {
-        size_t at = 0;
-        std::string u = JsonValue(body, "browser_download_url", p, &at);
-        if (u.empty()) break;
-        p = at + 10;
-        if (u.size() >= 14 && u.compare(u.size() - 14, 14, "/CT.ENGINE.exe") == 0) {
-            assetUrl = u;
-            size_t start = body.rfind("\"browser_download_url\"", at > 0 ? at - 1 : 0);  // previous asset's end
-            start = start == std::string::npos ? body.rfind("\"assets\"", at) : start;
-            if (start == std::string::npos) start = 0;
-            size_t sat = 0;
-            std::string sz = JsonValue(body, "size", start, &sat);
-            if (sat < at) size = atoll(sz.c_str());
-            size_t dat = 0;
-            std::string dg = JsonValue(body, "digest", start, &dat);
-            if (dat < at && dg.rfind("sha256:", 0) == 0) digest = dg.substr(7);
-            break;
-        }
-    }
+    body = release;  // notes and page of the chosen release
     std::string notes = JsonValue(body, "body");
     std::string plain;  // markdown -> plain lines
     for (size_t i = 0; i < notes.size() && plain.size() < 900; i++) {

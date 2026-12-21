@@ -72,6 +72,7 @@ jobs:
 
       - name: Update round trip (download the newest release, verify, swap, roll back)
         shell: pwsh
+        continue-on-error: ${{ startsWith(github.ref, 'refs/tags/') }}  # never keeps a release without its exe
         env:
           CT_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
