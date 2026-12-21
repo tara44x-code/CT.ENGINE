@@ -971,6 +971,76 @@ void DrawBrowser(float W, float H) {
     }
 }
 
+// ---- new version window --------------------------------------------------------------
+std::vector<std::string> WrapWords(const std::string& t, ImFont* f, float size, float maxw) {
+    std::vector<std::string> lines;
+    size_t st = 0;
+    while (st <= t.size()) {  // each paragraph, then words
+        size_t nl = t.find('\n', st);
+        std::string para = t.substr(st, nl == std::string::npos ? std::string::npos : nl - st);
+        std::string cur, word;
+        for (size_t k = 0; k <= para.size(); k++) {
+            if (k == para.size() || para[k] == ' ') {
+                if (!word.empty()) {
+                    std::string trial = cur.empty() ? word : cur + " " + word;
+                    if (!cur.empty() && TextSize(f, Sc(size), A->Vis(trial)).x > maxw) { lines.push_back(cur); cur = word; }
+                    else cur = trial;
+                }
+                word.clear();
+            } else word += para[k];
+        }
+        if (!cur.empty()) lines.push_back(cur);
+        if (nl == std::string::npos) break;
+        st = nl + 1;
+    }
+    return lines;
+}
+
+void DrawUpdate(float W, float H) {
+    ImDrawList* fg = ImGui::GetWindowDrawList();
+    bool rtl = A->Rtl(), ar = A->settings.arabic;
+    fg->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(4, 5, 10, 215), Sc(22));
+    ImVec2 p(Sc(14), Sc(70)), sz(W - Sc(28), H - Sc(84));
+    fg->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(kBg), Sc(18));
+    fg->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), Hex(kGreen, 150), Sc(18), 0, Sc(1));
+    Lane in{p.x + Sc(14), p.x + sz.x - Sc(14), rtl};
+    TextStart(fg, in, 0, p.y + Sc(14), A->fontBold, 17, kGreen, A->Tr("يوجد إصدار جديد", "A new version is out"));
+    if (IconButton("##uclose", ImVec2(in.End(0, Sc(34)), p.y + Sc(8)), Sc(34), IconX)) { A->showUpdate = false; return; }
+    std::string lat = A->updater.Latest();
+    if (!lat.empty() && (lat[0] == 'v' || lat[0] == 'V')) lat.erase(0, 1);
+    std::string vers = std::string("v") + CT_VERSION + "  \xE2\x86\x92  v" + lat;  // LTR: old -> new
+    float vw = TextSize(A->fontBold, Sc(15), vers.c_str()).x;
+    Text(fg, A->fontBold, 15, ImVec2(rtl ? in.r - vw : in.l, p.y + Sc(44)), kText, vers.c_str());
+    // notes
+    float footer = Sc(110);
+    ImGui::SetCursorScreenPos(ImVec2(in.l, p.y + Sc(76)));
+    ImGui::BeginChild("##unotes", ImVec2(in.Width() + Sc(6), sz.y - Sc(76) - footer), 0, ImGuiWindowFlags_NoBackground);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float cw = ImGui::GetContentRegionAvail().x;
+    std::string notes = A->updater.Notes();
+    if (notes.empty()) notes = ar ? "ما اكو ملاحظات لهذا الإصدار" : "No notes for this version";
+    std::vector<std::string> lines = WrapWords(notes, A->fontRegular, 12.5f, cw - Sc(8));
+    ImVec2 o = ImGui::GetCursorScreenPos();
+    for (size_t i = 0; i < lines.size() && i < 60; i++) TextStart(dl, Lane{o.x, o.x + cw, rtl}, 0, o.y + i * Sc(20), A->fontRegular, 12.5f, 0xC9CEEA, A->Vis(lines[i]));
+    ImGui::Dummy(ImVec2(cw, std::min<size_t>(lines.size(), 60) * Sc(20) + Sc(10)));
+    ImGui::EndChild();
+    // status + buttons
+    float fy = p.y + sz.y - footer + Sc(6);
+    Updater::State st = A->updater.GetState();
+    std::string status = A->UpdateStatus();
+    if (st == Updater::Downloading) {
+        float pw = in.Width(), pr = std::max(0.02f, A->updater.Progress());
+        fg->AddRectFilled(ImVec2(in.l, fy + Sc(24)), ImVec2(in.l + pw, fy + Sc(30)), Hex(kOff), Sc(3));
+        if (rtl) fg->AddRectFilled(ImVec2(in.l + pw * (1 - pr), fy + Sc(24)), ImVec2(in.l + pw, fy + Sc(30)), Hex(kGreen), Sc(3));
+        else fg->AddRectFilled(ImVec2(in.l, fy + Sc(24)), ImVec2(in.l + pw * pr, fy + Sc(30)), Hex(kGreen), Sc(3));
+    }
+    TextStart(fg, in, 0, fy, A->fontRegular, 12, st == Updater::DownloadFailed ? kRed : kMuted, A->Vis(Fit(status, A->fontRegular, 12, in.Width())));
+    float half = (in.Width() - Sc(8)) / 2, by = fy + Sc(44);
+    bool busy = st == Updater::Downloading || (st == Updater::Ready && A->updateRequested);
+    if (Button("##unow", ImVec2(in.Start(0, half), by), ImVec2(half, Sc(42)), A->Tr("حدّث الحين", "Update now"), 0, !busy)) A->RequestUpdate();
+    if (Button("##ulater", ImVec2(in.Start(half + Sc(8), half), by), ImVec2(half, Sc(42)), busy ? A->Tr("إخفاء", "Hide") : A->Tr("لاحقاً", "Later"), 1)) A->showUpdate = false;
+}
+
 // ---- problem analysis window --------------------------------------------------------
 void DrawReport(float W, float H) {
     ImDrawList* fg = ImGui::GetWindowDrawList();
@@ -1187,27 +1257,32 @@ void DrawSettingsScreen(float W, float H) {
     }
     // updates
     {
-        float h = Sc(74);
+        bool canRollback = Updater::CanRollback();
+        float h = Sc(canRollback ? 214 : 170);
         Lane in = section(h);
         TextStart(dl, in, 0, y + Sc(13), A->fontBold, 15, kText, A->Tr("التحديثات", "Updates"));
-        std::string st;
-        bool ar = s.arabic;
-        switch (A->updater.GetState()) {
-            case Updater::Checking: st = ar ? "جاري الفحص..." : "Checking..."; break;
-            case Updater::UpToDate: st = std::string(ar ? "عندك آخر إصدار " : "Up to date ") + CT_VERSION; break;
-            case Updater::NewVersion: st = std::string(ar ? "يوجد إصدار جديد " : "New version ") + A->updater.Latest(); break;
-            case Updater::Failed: st = ar ? "تعذر الاتصال بالإنترنت" : "Could not reach GitHub"; break;
-            default: st = std::string(ar ? "الإصدار " : "Version ") + CT_VERSION; break;
+        Updater::State st = A->updater.GetState();
+        unsigned col = st == Updater::NewVersion || st == Updater::Ready ? kGreen : (st == Updater::Failed || st == Updater::DownloadFailed) ? kRed : kMuted;
+        TextStart(dl, in, 0, y + Sc(38), A->fontRegular, 12, col, A->Vis(Fit(A->UpdateStatus(), A->fontRegular, 12, in.Width())));
+        if (st == Updater::Downloading) {
+            float px = in.l, py = y + Sc(60), pw = in.Width(), pr = std::max(0.02f, A->updater.Progress());
+            dl->AddRectFilled(ImVec2(px, py), ImVec2(px + pw, py + Sc(6)), Hex(kOff), Sc(3));
+            if (A->Rtl()) dl->AddRectFilled(ImVec2(px + pw * (1 - pr), py), ImVec2(px + pw, py + Sc(6)), Hex(Accent()), Sc(3));
+            else dl->AddRectFilled(ImVec2(px, py), ImVec2(px + pw * pr, py + Sc(6)), Hex(Accent()), Sc(3));
         }
-        float bw = Sc(128);
-        TextStart(dl, in, 0, y + Sc(40), A->fontRegular, 12, A->updater.GetState() == Updater::NewVersion ? kGreen : kMuted,
-                  A->Vis(Fit(st, A->fontRegular, 12, in.Width() - bw - Sc(10))));
-        bool newer = A->updater.GetState() == Updater::NewVersion;
-        if (Button("##upd", ImVec2(in.End(0, bw), y + Sc(18)), ImVec2(bw, Sc(38)), newer ? A->Tr("تحميل التحديث", "Download update") : A->Tr("تحقق من التحديث", "Check for update"),
-                   0, A->updater.GetState() != Updater::Checking)) {
-            if (newer) PlatformOpenUrl(A->updater.PageUrl());
+        bool newer = st == Updater::NewVersion || st == Updater::Ready || st == Updater::DownloadFailed;
+        bool busy = st == Updater::Checking || st == Updater::Downloading;
+        if (Button("##upd", ImVec2(in.l, y + Sc(74)), ImVec2(in.Width(), Sc(38)), newer ? A->Tr("حدّث الحين", "Update now") : A->Tr("تحقق من التحديث", "Check for update"), 0,
+                   !busy && !(st == Updater::Ready && A->updateRequested))) {
+            if (newer) A->RequestUpdate();
             else A->updater.Check();
         }
+        if (SettingToggleRow(dl, in, y + Sc(118), "##ai", A->Tr("ثبّت التحديث بدون ما يسألني", "Install updates without asking"), &s.autoInstall)) A->settingsDirty = true;
+        if (canRollback &&
+            Button("##rollback", ImVec2(in.l, y + Sc(166)), ImVec2(in.Width(), Sc(36)),
+                   A->UpdateMustWait() ? A->Tr("رجوع للإصدار السابق (سد اللعبة أولاً)", "Previous version (close the game first)") : A->Tr("رجوع للإصدار السابق", "Back to the previous version"), 1,
+                   !A->UpdateMustWait()))
+            A->wantRollback = true;
         y += h + Sc(12);
     }
     // about
@@ -1523,7 +1598,7 @@ void UiDrawPanel(App& a) {
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), Hex(kBg), Sc(22));
     dl->AddRect(ImVec2(0.5f, 0.5f), ImVec2(W - 0.5f, H - 0.5f), Hex(Accent(), 70), Sc(22), 0, Sc(1));
     DrawHeader(W);
-    bool modal = a.keyPickerOpen || a.showProcessPicker || a.editIndex >= 0 || a.showFolderPick || a.browserOpen || a.showReport || a.editTrainerKey >= 0;
+    bool modal = a.showUpdate || a.keyPickerOpen || a.showProcessPicker || a.editIndex >= 0 || a.showFolderPick || a.browserOpen || a.showReport || a.editTrainerKey >= 0;
     if (modal) ImGui::BeginDisabled();
     switch (a.screen) {
         case Screen::Cheats: DrawCheatsScreen(W, H); break;
@@ -1540,6 +1615,7 @@ void UiDrawPanel(App& a) {
         // its own window on top: it receives every click, so nothing behind it can be pressed
         ImGui::Begin("##overlay", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings);
         if (a.keyPickerOpen) DrawKeyPicker(W, H);
+        else if (a.showUpdate) DrawUpdate(W, H);
         else if (a.showReport) DrawReport(W, H);
         else if (a.editTrainerKey >= 0) DrawTrainerName(W, H);
         else if (a.browserOpen) DrawBrowser(W, H);

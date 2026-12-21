@@ -25,6 +25,7 @@
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 int RunSelfTest(App& app, const std::wstring& ctPath, const std::string& exeName, const std::wstring& logPath);
 int RunLaunchTest(App& app, const std::wstring& exePath, const std::wstring& logPath);
+int RunUpdateTest(App& app, const std::wstring& logPath);
 
 #define IDI_APP 1
 #define IDR_FONT_REGULAR 101
@@ -1117,7 +1118,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     g_shotMode = arg(1) == L"--shot";
 
     if (g_shotMode) CreateDirectoryW(arg(2).c_str(), nullptr);
-    if (!selftest && arg(1) != L"--selftest-launch") g_logFile = _wfopen((g_shotMode ? arg(2) + L"\\CT.ENGINE.log" : LogPath()).c_str(), L"w");
+    if (!selftest && arg(1) != L"--selftest-launch" && arg(1) != L"--selftest-update") g_logFile = _wfopen((g_shotMode ? arg(2) + L"\\CT.ENGINE.log" : LogPath()).c_str(), L"w");
     SetUnhandledExceptionFilter(CrashFilter);
     Log("CT.ENGINE %s starting", CT_VERSION);
     {
@@ -1128,8 +1129,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     }
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    if (!selftest && !g_shotMode && arg(1) != L"--selftest-launch") {
+    bool justUpdated = has(L"--updated") || has(L"--rolledback");
+    if (!selftest && !g_shotMode && arg(1) != L"--selftest-launch" && arg(1) != L"--selftest-update") {
         HANDLE mtx = CreateMutexW(nullptr, TRUE, L"CT.ENGINE.single.instance");
+        for (int i = 0; justUpdated && mtx && GetLastError() == ERROR_ALREADY_EXISTS && i < 40; i++) {  // the previous version is closing
+            CloseHandle(mtx);
+            Sleep(150);
+            mtx = CreateMutexW(nullptr, TRUE, L"CT.ENGINE.single.instance");
+        }
         if (mtx && GetLastError() == ERROR_ALREADY_EXISTS) {
             HWND other = FindWindowW(L"CT.ENGINE.window", nullptr);
             DWORD_PTR res = 0;
@@ -1143,6 +1150,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     g_app.settings.Load();
     if (selftest) return RunSelfTest(g_app, arg(2), ToUtf8(arg(3)), arg(4).empty() ? L"selftest.log" : arg(4));
     if (arg(1) == L"--selftest-launch") return RunLaunchTest(g_app, arg(2), arg(3).empty() ? L"launchtest.log" : arg(3));
+    if (arg(1) == L"--selftest-update") return RunUpdateTest(g_app, arg(2).empty() ? L"updatetest.log" : arg(2));
 
     ImGui_ImplWin32_EnableDpiAwareness();
     WNDCLASSEXW wc = {sizeof(wc)};
@@ -1230,6 +1238,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     if (g_app.settings.autoUpdate) g_app.updater.Check();
     SetMode(has(L"--tray") ? Mode::Bubble : Mode::Panel);
     g_app.toast.clear();
+    Updater::CleanupAfterUpdate();
+    if (has(L"--updated")) {
+        std::string from;
+        for (size_t i = 0; i + 1 < args.size(); i++)
+            if (args[i] == L"--updated") from = ToUtf8(args[i + 1]);
+        g_app.Toast(std::string(g_app.settings.arabic ? "تم التحديث إلى " : "Updated to ") + CT_VERSION + (from.empty() ? "" : "  (" + from + ")"));
+        g_app.toastUntil = PlatformTime() + 6;
+        Log("started after an update from %s", from.c_str());
+    }
+    if (has(L"--rolledback")) g_app.Toast(std::string(g_app.settings.arabic ? "رجعت للإصدار " : "Back to version ") + CT_VERSION);
     Log("ready");
 
     double lastTick = 0, lastTop = 0, lastSave = 0;
@@ -1251,9 +1269,23 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
         PollBubbleTap();
         if (g_app.updater.GetState() != lastUpd) {
             lastUpd = g_app.updater.GetState();
-            if (lastUpd == Updater::NewVersion) g_app.Toast(std::string(g_app.settings.arabic ? "يوجد تحديث جديد " : "Update available ") + g_app.updater.Latest());
+            if (lastUpd == Updater::Downloading && g_app.settings.autoInstall)
+                g_app.Toast(std::string(g_app.settings.arabic ? "جاري تحميل التحديث " : "Downloading update ") + g_app.updater.Latest());
+            if (lastUpd == Updater::Ready && g_app.updateRequested && g_app.UpdateMustWait())
+                g_app.Toast(g_app.settings.arabic ? "التحديث جاهز، يتثبت لمن تسد اللعبة" : "Update ready, installs when the game closes");
         }
         if (g_app.wantExit) { DestroyWindow(g_hwnd); g_app.wantExit = false; continue; }
+        if (g_app.wantInstall || g_app.wantRollback) {  // swap the exe, start the other version, close this one
+            bool roll = g_app.wantRollback;
+            g_app.wantInstall = g_app.wantRollback = false;
+            g_app.settings.Save();
+            std::string err;
+            bool ok = roll ? Updater::Rollback(err) : g_app.updater.Install(err);
+            if (ok) { Log(roll ? "rolled back, restarting" : "update installed, restarting"); DestroyWindow(g_hwnd); continue; }
+            g_app.updateRequested = false;
+            g_app.Toast(std::string(g_app.settings.arabic ? "ما تم التحديث: " : "Not updated: ") + err);
+            Log("update/rollback failed: %s", err.c_str());
+        }
         if (g_app.wantBubble) { g_app.wantBubble = false; SetMode(Mode::Bubble); }
         if (g_app.wantPanel) { g_app.wantPanel = false; SetMode(Mode::Panel); }
         if (g_mode == Mode::Mini) {  // grow or shrink with the number of cheats

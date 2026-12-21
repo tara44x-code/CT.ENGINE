@@ -84,6 +84,13 @@ struct App {
 
     std::vector<Screen> history;  // for the back button
 
+    // updates
+    bool showUpdate = false;        // the "new version" window
+    bool updateRequested = false;   // download it and install as soon as no game is running
+    bool wantInstall = false;       // the window code swaps the exe and restarts
+    bool wantRollback = false;
+    std::string updatePromptedFor;  // tag already offered this session
+
     // problem analysis ("CT error" report)
     bool showReport = false;
     std::vector<std::string> reportFindings;
@@ -117,6 +124,10 @@ struct App {
     bool AttachPid(unsigned long pid, std::string& err);
     void TryAutoAttach();
     void Tick();  // ~10 times per second: resolve, freeze, refresh values
+    void TickUpdate();
+    void RequestUpdate();                 // "update now"
+    bool UpdateMustWait() const;          // a game is running or trainer keys are being pressed
+    std::string UpdateStatus();
     void ToggleEntry(size_t i);
     void SaveArmedState(size_t i);
     // trainer

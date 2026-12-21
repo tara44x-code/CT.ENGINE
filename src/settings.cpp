@@ -30,6 +30,7 @@ void Settings::Load() {
     bubbleOpacity = GetInt(L"bubble_opacity", 100);
     if (bubbleOpacity < 30 || bubbleOpacity > 100) bubbleOpacity = 100;
     autoUpdate = GetInt(L"auto_update", 1) != 0;
+    autoInstall = GetInt(L"auto_install", 0) != 0;
     startWithWindows = GetInt(L"start_with_windows", 0) != 0;
     notify = GetInt(L"notify", 1) != 0;
     panelTopmost = GetInt(L"panel_topmost", 1) != 0;
@@ -68,6 +69,7 @@ void Settings::Save() const {
     PutInt(L"bubble_size", bubbleSize);
     PutInt(L"bubble_opacity", bubbleOpacity);
     PutInt(L"auto_update", autoUpdate);
+    PutInt(L"auto_install", autoInstall);
     PutInt(L"start_with_windows", startWithWindows);
     PutInt(L"notify", notify);
     PutInt(L"panel_topmost", panelTopmost);

@@ -25,6 +25,7 @@ struct Settings {
     int bubbleSize = 60;      // px
     int bubbleOpacity = 100;  // %
     bool autoUpdate = true;
+    bool autoInstall = false;    // download and install a new version without asking
     bool startWithWindows = false;
     bool notify = true;
     bool panelTopmost = true;

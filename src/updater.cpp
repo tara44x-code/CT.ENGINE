@@ -1,12 +1,17 @@
-// CT.ENGINE - update check via the GitHub releases API
-// Reads the newest release, pre-releases included (/releases/latest skips those and answers 404).
+// CT.ENGINE - updates from the GitHub releases
+// Reads the newest release (pre-releases included: /releases/latest skips those and answers 404).
 #include "updater.h"
 
 #include "winutil.h"
+#include <bcrypt.h>
 #include <winhttp.h>
 
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
+
+void Log(const char* fmt, ...);
 
 int CompareVersions(const std::string& a, const std::string& b) {
     auto parts = [](std::string s) {
@@ -29,25 +34,159 @@ int CompareVersions(const std::string& a, const std::string& b) {
     return 0;
 }
 
-static std::string JsonString(const std::string& json, const std::string& key) {
-    size_t k = json.find("\"" + key + "\"");
+// ---- tiny JSON helpers (the GitHub answer is plain and well formed) -------------------------
+static size_t SkipWs(const std::string& j, size_t p) {
+    while (p < j.size() && (j[p] == ' ' || j[p] == '\n' || j[p] == '\r' || j[p] == '\t')) p++;
+    return p;
+}
+
+// value of "key" searched from `from`; strings are unescaped, numbers returned as text
+static std::string JsonValue(const std::string& j, const std::string& key, size_t from = 0, size_t* at = nullptr) {
+    size_t k = j.find("\"" + key + "\"", from);
     if (k == std::string::npos) return "";
-    size_t c = json.find(':', k);
-    size_t q = json.find('"', c);
-    if (c == std::string::npos || q == std::string::npos) return "";
+    size_t p = SkipWs(j, k + key.size() + 2);
+    if (p >= j.size() || j[p] != ':') return "";
+    p = SkipWs(j, p + 1);
+    if (at) *at = k;
     std::string out;
-    for (size_t i = q + 1; i < json.size() && json[i] != '"'; i++) {
-        if (json[i] == '\\' && i + 1 < json.size()) i++;
-        out += json[i];
+    if (p < j.size() && j[p] == '"') {
+        for (size_t i = p + 1; i < j.size() && j[i] != '"'; i++) {
+            char c = j[i];
+            if (c == '\\' && i + 1 < j.size()) {
+                char e = j[++i];
+                if (e == 'n') out += '\n';
+                else if (e == 'r') {}
+                else if (e == 't') out += ' ';
+                else if (e == 'u' && i + 4 < j.size()) {
+                    unsigned cp = (unsigned)strtoul(j.substr(i + 1, 4).c_str(), nullptr, 16);
+                    i += 4;
+                    if (cp < 0x80) out += (char)cp;
+                    else if (cp < 0x800) { out += (char)(0xC0 | (cp >> 6)); out += (char)(0x80 | (cp & 0x3F)); }
+                    else { out += (char)(0xE0 | (cp >> 12)); out += (char)(0x80 | ((cp >> 6) & 0x3F)); out += (char)(0x80 | (cp & 0x3F)); }
+                } else out += e;
+            } else out += c;
+        }
+        return out;
     }
+    while (p < j.size() && j[p] != ',' && j[p] != '}' && j[p] != ']') out += j[p++];
     return out;
 }
 
+static bool HttpGet(const std::wstring& url, std::string* body, HANDLE file, long long expect, std::atomic<float>* progress, std::string& err) {
+    URL_COMPONENTSW uc = {sizeof(uc)};
+    wchar_t host[256] = {0}, path[2048] = {0};
+    uc.lpszHostName = host;
+    uc.dwHostNameLength = 256;
+    uc.lpszUrlPath = path;
+    uc.dwUrlPathLength = 2048;
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc)) { err = "bad url"; return false; }
+    bool ok = false;
+    HINTERNET s = WinHttpOpen(L"CT.ENGINE/" CT_VERSION, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!s) { err = "WinHttpOpen failed"; return false; }
+    WinHttpSetTimeouts(s, 8000, 8000, 15000, 30000);
+    HINTERNET c = WinHttpConnect(s, host, uc.nPort, 0);
+    HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, uc.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)
+                    : nullptr;
+    if (r) {
+        std::wstring headers = L"Accept: application/vnd.github+json, application/octet-stream\r\n";
+        wchar_t tok[256];  // only the automated tests set this, to stay under the anonymous API limit
+        if (GetEnvironmentVariableW(L"CT_GITHUB_TOKEN", tok, 256) > 0 && wcsstr(host, L"api.github.com")) headers += L"Authorization: Bearer " + std::wstring(tok) + L"\r\n";
+        if (WinHttpSendRequest(r, headers.c_str(), (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) && WinHttpReceiveResponse(r, nullptr)) {  // follows redirects
+            DWORD status = 0, len = sizeof(status);
+            WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &len, WINHTTP_NO_HEADER_INDEX);
+            if (status != 200) {
+                char b[64];
+                snprintf(b, sizeof(b), "HTTP %lu", status);
+                err = b;
+            } else {
+                long long total = expect, got = 0;
+                std::vector<char> buf(64 * 1024);
+                ok = true;
+                for (;;) {
+                    DWORD avail = 0, read = 0;
+                    if (!WinHttpQueryDataAvailable(r, &avail)) { ok = false; err = "connection lost"; break; }
+                    if (avail == 0) break;
+                    if (avail > buf.size()) avail = (DWORD)buf.size();
+                    if (!WinHttpReadData(r, buf.data(), avail, &read) || read == 0) { ok = false; err = "read failed"; break; }
+                    if (body) {
+                        body->append(buf.data(), read);
+                        if (body->size() > (4u << 20)) { ok = false; err = "answer too big"; break; }
+                    }
+                    if (file) {
+                        DWORD wr = 0;
+                        if (!WriteFile(file, buf.data(), read, &wr, nullptr) || wr != read) { ok = false; err = "cannot write the file"; break; }
+                    }
+                    got += read;
+                    if (progress && total > 0) *progress = (float)((double)got / (double)total);
+                }
+            }
+        } else {
+            char b[64];
+            snprintf(b, sizeof(b), "no connection (error %lu)", GetLastError());
+            err = b;
+        }
+        WinHttpCloseHandle(r);
+    } else if (err.empty()) {
+        err = "cannot connect";
+    }
+    if (c) WinHttpCloseHandle(c);
+    WinHttpCloseHandle(s);
+    return ok;
+}
+
+static std::string Sha256File(const std::wstring& path) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return "";
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCRYPT_HASH_HANDLE h = nullptr;
+    std::string hex;
+    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0 && BCryptCreateHash(alg, &h, nullptr, 0, nullptr, 0, 0) == 0) {
+        std::vector<unsigned char> buf(64 * 1024);
+        DWORD rd = 0;
+        while (ReadFile(f, buf.data(), (DWORD)buf.size(), &rd, nullptr) && rd > 0) BCryptHashData(h, buf.data(), rd, 0);
+        unsigned char out[32];
+        if (BCryptFinishHash(h, out, 32, 0) == 0) {
+            char b[3];
+            for (unsigned char x : out) { snprintf(b, sizeof(b), "%02x", x); hex += b; }
+        }
+    }
+    if (h) BCryptDestroyHash(h);
+    if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+    CloseHandle(f);
+    return hex;
+}
+
+std::string Updater::FileVersion(const std::wstring& path) {
+    DWORD dummy = 0, n = GetFileVersionInfoSizeW(path.c_str(), &dummy);
+    if (!n) return "";
+    std::vector<char> data(n);
+    if (!GetFileVersionInfoW(path.c_str(), 0, n, data.data())) return "";
+    VS_FIXEDFILEINFO* fi = nullptr;
+    UINT len = 0;
+    if (!VerQueryValueW(data.data(), L"\\", (void**)&fi, &len) || !fi) return "";
+    char b[48];
+    snprintf(b, sizeof(b), "%u.%u.%u", HIWORD(fi->dwFileVersionMS), LOWORD(fi->dwFileVersionMS), HIWORD(fi->dwFileVersionLS));
+    return b;
+}
+
+static std::wstring ExePath() {
+    wchar_t buf[MAX_PATH * 2];
+    DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH * 2);
+    return std::wstring(buf, n);
+}
+static std::wstring SiblingPath(const wchar_t* name) { return ExeDir() + L"\\" + name; }
+
+// ---- check ---------------------------------------------------------------------------------------
+Updater::~Updater() {
+    if (t_.joinable()) t_.join();
+}
+
 void Updater::Check() {
-    if (state_ == Checking) return;
+    State s = state_;
+    if (s == Checking || s == Downloading) return;
     if (t_.joinable()) t_.join();
     state_ = Checking;
-    t_ = std::thread(&Updater::Run, this);
+    t_ = std::thread(&Updater::RunCheck, this);
 }
 
 std::string Updater::Latest() {
@@ -60,43 +199,181 @@ std::string Updater::PageUrl() {
     return url_.empty() ? std::string(CT_PROJECT_URL) + "/releases/latest" : url_;
 }
 
-void Updater::Run() {
-    std::string body;
-    bool ok = false;
-    HINTERNET s = WinHttpOpen(L"CT.ENGINE/" CT_VERSION, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (s) {
-        WinHttpSetTimeouts(s, 5000, 5000, 8000, 8000);
-        HINTERNET c = WinHttpConnect(s, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
-        if (c) {
-            HINTERNET r = WinHttpOpenRequest(c, L"GET", L"/repos/" CT_REPO_OWNER L"/" CT_REPO_NAME L"/releases?per_page=1", nullptr,
-                                             WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-            if (r) {
-                if (WinHttpSendRequest(r, L"Accept: application/vnd.github+json\r\n", (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-                    WinHttpReceiveResponse(r, nullptr)) {
-                    DWORD status = 0, len = sizeof(status);
-                    WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &len,
-                                        WINHTTP_NO_HEADER_INDEX);
-                    DWORD avail = 0;
-                    while (WinHttpQueryDataAvailable(r, &avail) && avail > 0 && body.size() < (1u << 20)) {
-                        std::string chunk(avail, '\0');
-                        DWORD read = 0;
-                        if (!WinHttpReadData(r, &chunk[0], avail, &read) || read == 0) break;
-                        body.append(chunk.data(), read);
-                    }
-                    ok = status == 200;
-                }
-                WinHttpCloseHandle(r);
-            }
-            WinHttpCloseHandle(c);
-        }
-        WinHttpCloseHandle(s);
+std::string Updater::Notes() {
+    std::lock_guard<std::mutex> l(mu_);
+    return notes_;
+}
+
+std::string Updater::Error() {
+    std::lock_guard<std::mutex> l(mu_);
+    return error_;
+}
+
+void Updater::RunCheck() {
+    std::string body, err;
+    bool ok = HttpGet(L"https://api.github.com/repos/" CT_REPO_OWNER L"/" CT_REPO_NAME L"/releases?per_page=1", &body, nullptr, 0, nullptr, err);
+    std::string tag = ok ? JsonValue(body, "tag_name") : "";
+    if (tag.empty()) {
+        std::lock_guard<std::mutex> l(mu_);
+        error_ = err.empty() ? "no release found" : err;
+        Log("update check failed: %s", error_.c_str());
+        state_ = Failed;
+        return;
     }
-    std::string tag = ok ? JsonString(body, "tag_name") : "";
-    if (tag.empty()) { state_ = Failed; return; }
+    // the CT.ENGINE.exe asset: its fields (size, digest) come before its browser_download_url
+    std::string assetUrl, digest;
+    long long size = 0;
+    size_t p = 0;
+    for (;;) {
+        size_t at = 0;
+        std::string u = JsonValue(body, "browser_download_url", p, &at);
+        if (u.empty()) break;
+        p = at + 10;
+        if (u.size() >= 14 && u.compare(u.size() - 14, 14, "/CT.ENGINE.exe") == 0) {
+            assetUrl = u;
+            size_t start = body.rfind("\"browser_download_url\"", at > 0 ? at - 1 : 0);  // previous asset's end
+            start = start == std::string::npos ? body.rfind("\"assets\"", at) : start;
+            if (start == std::string::npos) start = 0;
+            size_t sat = 0;
+            std::string sz = JsonValue(body, "size", start, &sat);
+            if (sat < at) size = atoll(sz.c_str());
+            size_t dat = 0;
+            std::string dg = JsonValue(body, "digest", start, &dat);
+            if (dat < at && dg.rfind("sha256:", 0) == 0) digest = dg.substr(7);
+            break;
+        }
+    }
+    std::string notes = JsonValue(body, "body");
+    std::string plain;  // markdown -> plain lines
+    for (size_t i = 0; i < notes.size() && plain.size() < 900; i++) {
+        char c = notes[i];
+        if (c == '#' || c == '*' || c == '`') continue;
+        plain += c;
+    }
     {
         std::lock_guard<std::mutex> l(mu_);
         latest_ = tag;
-        url_ = JsonString(body, "html_url");
+        url_ = JsonValue(body, "html_url");
+        notes_ = plain;
+        assetUrl_ = assetUrl;
+        assetDigest_ = digest;
+        assetSize_ = size;
+        error_.clear();
     }
+    Log("update check: newest %s (ours %s), exe %s, %lld bytes, sha256 %s", tag.c_str(), CT_VERSION, assetUrl.empty() ? "missing" : "found", size,
+        digest.empty() ? "-" : digest.c_str());
     state_ = CompareVersions(tag, CT_VERSION) > 0 ? NewVersion : UpToDate;
+}
+
+// ---- download + verify ------------------------------------------------------------------------
+void Updater::Download() {
+    State s = state_;
+    if (s == Downloading || s == Checking) return;
+    if (t_.joinable()) t_.join();
+    progress_ = 0;
+    state_ = Downloading;
+    t_ = std::thread(&Updater::RunDownload, this);
+}
+
+void Updater::RunDownload() {
+    std::string url, digest, tag, err;
+    long long size;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        url = assetUrl_;
+        digest = assetDigest_;
+        size = assetSize_;
+        tag = latest_;
+    }
+    auto fail = [&](const std::string& why) {
+        std::lock_guard<std::mutex> l(mu_);
+        error_ = why;
+        Log("update download failed: %s", why.c_str());
+        DeleteFileW(SiblingPath(L"CT.ENGINE.new.exe").c_str());
+        state_ = DownloadFailed;
+    };
+    if (url.empty()) { fail("the release has no CT.ENGINE.exe"); return; }
+    std::wstring tmp = SiblingPath(L"CT.ENGINE.new.exe");
+    HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) { fail("cannot write next to CT.ENGINE.exe"); return; }
+    bool ok = HttpGet(ToWide(url), nullptr, f, size, &progress_, err);
+    CloseHandle(f);
+    if (!ok) { fail(err); return; }
+    // checks before anything is replaced
+    HANDLE r = CreateFileW(tmp.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    LARGE_INTEGER got = {};
+    char mz[2] = {0};
+    DWORD rd = 0;
+    if (r != INVALID_HANDLE_VALUE) {
+        GetFileSizeEx(r, &got);
+        ReadFile(r, mz, 2, &rd, nullptr);
+        CloseHandle(r);
+    }
+    if (rd != 2 || mz[0] != 'M' || mz[1] != 'Z') { fail("the download is not a Windows program"); return; }
+    if (size > 0 && got.QuadPart != size) { fail("the download is incomplete"); return; }
+    if (!digest.empty() && Sha256File(tmp) != digest) { fail("the download does not match its checksum"); return; }
+    std::string ver = FileVersion(tmp);
+    if (ver.empty() || CompareVersions(ver, tag) != 0) { fail("the downloaded file is version " + ver + ", expected " + tag); return; }
+    Log("update %s downloaded and verified (%lld bytes%s)", tag.c_str(), (long long)got.QuadPart, digest.empty() ? "" : ", sha256 ok");
+    progress_ = 1;
+    state_ = Ready;
+}
+
+// ---- swap, restart, roll back --------------------------------------------------------------------
+static bool StartExe(const std::wstring& exe, const wchar_t* args) {
+    std::wstring cmd = L"\"" + exe + L"\" " + args;
+    STARTUPINFOW si = {sizeof(si)};
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, ExeDir().c_str(), &si, &pi)) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+bool Updater::Install(std::string& err, bool relaunch) {
+    if (state_ != Ready) { err = "nothing downloaded"; return false; }
+    std::wstring exe = ExePath(), old = SiblingPath(L"CT.ENGINE.old.exe"), fresh = SiblingPath(L"CT.ENGINE.new.exe");
+    DeleteFileW(old.c_str());
+    // a running exe cannot be overwritten, but it can be renamed
+    if (!MoveFileExW(exe.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        char b[96];
+        snprintf(b, sizeof(b), "cannot rename the running program (error %lu)", GetLastError());
+        err = b;
+        return false;
+    }
+    if (!MoveFileExW(fresh.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        char b[96];
+        snprintf(b, sizeof(b), "cannot put the new version in place (error %lu)", GetLastError());
+        err = b;
+        MoveFileExW(old.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING);  // undo
+        return false;
+    }
+    Log("update installed: %s -> %s", CT_VERSION, FileVersion(exe).c_str());
+    if (relaunch && !StartExe(exe, L"--updated " CT_VERSION)) {
+        err = "updated, but could not start it: open CT.ENGINE again";
+        return false;
+    }
+    return true;
+}
+
+bool Updater::CanRollback() { return GetFileAttributesW(SiblingPath(L"CT.ENGINE.old.exe").c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+bool Updater::Rollback(std::string& err, bool relaunch) {
+    std::wstring exe = ExePath(), old = SiblingPath(L"CT.ENGINE.old.exe"), parked = SiblingPath(L"CT.ENGINE.rollback.exe");
+    if (!CanRollback()) { err = "no previous version"; return false; }
+    DeleteFileW(parked.c_str());
+    if (!MoveFileExW(exe.c_str(), parked.c_str(), MOVEFILE_REPLACE_EXISTING)) { err = "cannot rename the running program"; return false; }
+    if (!MoveFileExW(old.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        MoveFileExW(parked.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING);
+        err = "cannot restore the previous version";
+        return false;
+    }
+    Log("rolled back to %s", FileVersion(exe).c_str());
+    if (relaunch && !StartExe(exe, L"--rolledback")) { err = "restored, but could not start it: open CT.ENGINE again"; return false; }
+    return true;
+}
+
+void Updater::CleanupAfterUpdate() {
+    DeleteFileW(SiblingPath(L"CT.ENGINE.new.exe").c_str());       // an unfinished download
+    DeleteFileW(SiblingPath(L"CT.ENGINE.rollback.exe").c_str());  // the version we rolled back from
 }

@@ -248,3 +248,43 @@ int RunLaunchTest(App& a, const std::wstring& exePath, const std::wstring& logPa
     fclose(g_log);
     return g_fails ? 1 : 0;
 }
+
+// CT.ENGINE.exe --selftest-update [log]
+// Real update round trip against the published releases: check, download, verify, swap, roll back.
+int RunUpdateTest(App& a, const std::wstring& logPath) {
+    g_log = _wfopen(logPath.c_str(), L"w");
+    g_fails = 0;
+    wchar_t me[MAX_PATH * 2];
+    GetModuleFileNameW(nullptr, me, MAX_PATH * 2);
+    std::wstring exe = me, old = ExeDir() + L"\\CT.ENGINE.old.exe";
+    Log("CT.ENGINE %s update test in %s", CT_VERSION, ToUtf8(ExeDir()).c_str());
+    Expect(Updater::FileVersion(exe) == CT_VERSION, "own file version matches the program version");
+    a.updater.Check();
+    for (int i = 0; i < 300 && a.updater.GetState() == Updater::Checking; i++) Sleep(100);
+    Updater::State st = a.updater.GetState();
+    Log("  newest release: %s state=%d %s", a.updater.Latest().c_str(), (int)st, a.updater.Error().c_str());
+    Expect(st == Updater::UpToDate || st == Updater::NewVersion, "update check reads the releases");
+    if (st != Updater::UpToDate && st != Updater::NewVersion) { fclose(g_log); return 1; }
+    std::string latest = a.updater.Latest();
+    std::string notes = a.updater.Notes();
+    Log("  notes: %zu chars", notes.size());
+    a.updater.Download();
+    for (int i = 0; i < 1200 && a.updater.GetState() == Updater::Downloading; i++) Sleep(100);
+    Log("  download state=%d progress=%.2f %s", (int)a.updater.GetState(), a.updater.Progress(), a.updater.Error().c_str());
+    Expect(a.updater.GetState() == Updater::Ready, "release exe downloaded and verified (size, sha256, version)");
+    std::string err;
+    if (a.updater.GetState() == Updater::Ready) {
+        Expect(a.updater.Install(err, false), "swap: the running exe is replaced");
+        if (!err.empty()) Log("  error: %s", err.c_str());
+        std::string now = Updater::FileVersion(exe), prev = Updater::FileVersion(old);
+        Log("  after swap: CT.ENGINE.exe=%s CT.ENGINE.old.exe=%s", now.c_str(), prev.c_str());
+        Expect(CompareVersions(now, latest) == 0, "CT.ENGINE.exe is now the downloaded version");
+        Expect(prev == CT_VERSION && Updater::CanRollback(), "the previous version is kept for a rollback");
+        Expect(Updater::Rollback(err, false), "roll back");
+        Log("  after rollback: CT.ENGINE.exe=%s old_left=%d", Updater::FileVersion(exe).c_str(), Updater::CanRollback() ? 1 : 0);
+        Expect(Updater::FileVersion(exe) == CT_VERSION && !Updater::CanRollback(), "rollback restores this version");
+    }
+    Log("%s: %d failure(s)", g_fails ? "FAILED" : "ALL PASSED", g_fails);
+    fclose(g_log);
+    return g_fails ? 1 : 0;
+}

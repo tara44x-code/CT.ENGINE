@@ -70,6 +70,17 @@ jobs:
           Get-Process TestGame -ErrorAction SilentlyContinue | Stop-Process
           if ($p.ExitCode -ne 0) { throw "launch test failed with code $($p.ExitCode)" }
 
+      - name: Update round trip (download the newest release, verify, swap, roll back)
+        shell: pwsh
+        env:
+          CT_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          New-Item -ItemType Directory upd | Out-Null
+          Copy-Item build\bin\CT.ENGINE.exe upd\
+          $p = Start-Process -FilePath upd\CT.ENGINE.exe -ArgumentList '--selftest-update', "$PWD\updatetest.log" -Wait -PassThru
+          Get-Content updatetest.log
+          if ($p.ExitCode -ne 0) { throw "update test failed with code $($p.ExitCode)" }
+
       - name: Screenshots of every screen
         shell: pwsh
         run: |
@@ -97,7 +108,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory pub | Out-Null
-          Copy-Item shots\*.png, shots\CT.ENGINE.log, selftest.log, launchtest.log pub\
+          Copy-Item shots\*.png, shots\CT.ENGINE.log, selftest.log, launchtest.log, updatetest.log pub\
           Copy-Item "build\bin\CT error.txt" "pub\CT error (example).txt" -ErrorAction SilentlyContinue
           New-Item -ItemType Directory pub\opengl | Out-Null
           Copy-Item shots-gl\*.png, shots-gl\CT.ENGINE.log pub\opengl\
@@ -138,6 +149,7 @@ jobs:
             selftest2.log
             game-report.txt
             launchtest.log
+            updatetest.log
             shots/
             shots-gl/
 

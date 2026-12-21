@@ -75,9 +75,20 @@ void Settings::Save() const {}
 std::string Settings::ProfileFor(const std::string&) const { return ""; }
 void Settings::SetProfile(const std::string&, const std::string&) const {}
 void ApplyStartWithWindows(bool) {}
-void Updater::Check() { state_ = UpToDate; }
-std::string Updater::Latest() { return "v1.0.0"; }
+// updater stubs: CT_PREVIEW_UPDATE=1 pretends v9.9.9 is out (for the update window shots/tests)
+static bool g_fakeRollback = false;
+Updater::~Updater() {}
+void Updater::Check() { state_ = getenv("CT_PREVIEW_UPDATE") ? NewVersion : UpToDate; }
+void Updater::Download() { state_ = Ready; progress_ = 1; }
+std::string Updater::Latest() { return getenv("CT_PREVIEW_UPDATE") ? "v9.9.9" : "v" CT_VERSION; }
 std::string Updater::PageUrl() { return ""; }
+std::string Updater::Notes() { return "تحديث تلقائي: يحمّل الإصدار الجديد ويتحقق منه ويبدله ويعيد التشغيل.\nزر رجوع للإصدار السابق.\nThe update waits while a game is running."; }
+std::string Updater::Error() { return ""; }
+bool Updater::Install(std::string&, bool) { return true; }
+bool Updater::CanRollback() { return g_fakeRollback; }
+bool Updater::Rollback(std::string&, bool) { return true; }
+std::string Updater::FileVersion(const std::wstring&) { return CT_VERSION; }
+void Updater::CleanupAfterUpdate() {}
 
 // fake memory: TestGame layout with .ctdata at +5000, module base 0x140000000
 static std::map<uint64_t, uint8_t> g_mem;
@@ -378,6 +389,34 @@ int main(int argc, char** argv) {
     snprintf(app.editBuf, sizeof(app.editBuf), "777");
     click(275, 409);    // "Save & apply" in the edit window
     expect(app.editIndex == -1 && app.table.entries[2].value == "777", "edit window Save button writes the value");
+    {   // updates
+        setenv("CT_PREVIEW_UPDATE", "1", 1);
+        app.updater.Check(); app.updatePromptedFor.clear(); app.Tick();
+        expect(app.showUpdate && app.toast.empty(), "new version opens the update window");
+        click(110, 666);  // later
+        expect(!app.showUpdate && !app.updateRequested, "Later closes the window without updating");
+        app.Tick();
+        expect(!app.showUpdate, "the same version is not offered twice");
+        app.showUpdate = true;
+        bool attached = app.proc.Attached();
+        click(280, 666);  // update now
+        app.Tick();
+        expect(app.updateRequested && app.updater.GetState() == Updater::Ready, "Update now downloads");
+        expect(app.wantInstall == !attached, "install waits while a game is attached");
+        if (attached) {
+            app.proc.Detach(); app.Tick();
+            expect(app.wantInstall, "install starts once the game is closed");
+            std::string e; app.AttachPid(4120, e);
+        }
+        app.wantInstall = false; app.updateRequested = false; app.showUpdate = false;
+        // install without asking
+        app.settings.autoInstall = true;
+        app.updater.Check(); app.updatePromptedFor.clear(); app.Tick();
+        expect(!app.showUpdate && app.updateRequested, "auto install: no window, the download starts by itself");
+        app.settings.autoInstall = false; app.wantInstall = false; app.updateRequested = false;
+        unsetenv("CT_PREVIEW_UPDATE");
+        app.updater.Check(); app.toast.clear();
+    }
     printf("click tests: %d failure(s)\n", clickFails);
     if (clickFails && getenv("CT_CLICK_TESTS_ONLY")) return 1;
     if (getenv("CT_CLICK_TESTS_ONLY")) return 0;
@@ -406,6 +445,19 @@ int main(int argc, char** argv) {
     frames(false, "5-settings");
     for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) if (strstr(w->Name, "##set")) w->Scroll.y = w->ScrollMax.y, w->ScrollTarget.y = 100000;
     frames(false, "5b-settings-lower");
+    {   // a new version is out: the window, then the updates card with a rollback
+        setenv("CT_PREVIEW_UPDATE", "1", 1);
+        app.updater.Check();
+        app.updatePromptedFor.clear();
+        frames(false, "14-update-window");
+        app.showUpdate = false;
+        g_fakeRollback = true;
+        frames(false, "14b-update-card");
+        g_fakeRollback = false;
+        unsetenv("CT_PREVIEW_UPDATE");
+        app.updater.Check();
+        app.toast.clear();
+    }
     {   // a scripts-only table, like the DMC one, and the analysis window
         CtTable keep = app.table;
         std::vector<EntryRuntime> keepRt = app.rt;

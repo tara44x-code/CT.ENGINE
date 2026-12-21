@@ -149,6 +149,7 @@ void App::ResolveAll() {
 
 void App::Tick() {
     double now = PlatformTime();
+    TickUpdate();
     if (trainerStartAt > 0 && now >= trainerStartAt) { trainerStartAt = -1; StartTrainer(); }
     TickTrainerSequence(now);
     bool watching = now - launchTime < 90.0;  // just launched: follow launchers to the real game
@@ -624,11 +625,12 @@ void App::GoTo(Screen s) {
 }
 
 bool App::CanGoBack() const {
-    return keyPickerOpen || showReport || editTrainerKey >= 0 || browserOpen || showFolderPick || showProcessPicker || editIndex >= 0 || captureTarget != -2 || !history.empty();
+    return keyPickerOpen || showUpdate || showReport || editTrainerKey >= 0 || browserOpen || showFolderPick || showProcessPicker || editIndex >= 0 || captureTarget != -2 || !history.empty();
 }
 
 void App::GoBack() {
     if (captureTarget != -2) { captureTarget = -2; keyPickerOpen = false; return; }
+    if (showUpdate) { showUpdate = false; return; }
     if (showReport) { showReport = false; return; }
     if (editTrainerKey >= 0) { editTrainerKey = -1; return; }
     if (browserOpen) {  // inside the browser, back goes up one folder first
@@ -985,5 +987,51 @@ std::string App::TrainerSequenceStatus() {
             return ar ? "التفعيل التلقائي متوقف" : "Auto presses stopped";
         default:
             return std::string();
+    }
+}
+
+// ---- updates ------------------------------------------------------------------------------------
+bool App::UpdateMustWait() const { return proc.Attached() || seq == Seq::Waiting || seq == Seq::Pressing; }
+
+void App::RequestUpdate() {
+    updateRequested = true;
+    Updater::State st = updater.GetState();
+    if (st == Updater::NewVersion || st == Updater::DownloadFailed) updater.Download();
+}
+
+void App::TickUpdate() {
+    Updater::State st = updater.GetState();
+    bool ar = settings.arabic;
+    if (st == Updater::NewVersion && updater.Latest() != updatePromptedFor) {
+        updatePromptedFor = updater.Latest();
+        if (settings.autoInstall) RequestUpdate();
+        else {
+            showUpdate = true;
+            toast.clear();  // the window says it already
+        }
+    }
+    if (st == Updater::DownloadFailed && updateRequested) {
+        updateRequested = false;
+        Toast(std::string(ar ? "فشل تحميل التحديث: " : "Update download failed: ") + updater.Error());
+    }
+    if (st == Updater::Ready && updateRequested && !UpdateMustWait() && !wantInstall) wantInstall = true;
+}
+
+std::string App::UpdateStatus() {
+    bool ar = settings.arabic;
+    char b[160];
+    switch (updater.GetState()) {
+        case Updater::Checking: return ar ? "جاري الفحص..." : "Checking...";
+        case Updater::UpToDate: return std::string(ar ? "عندك آخر إصدار " : "Up to date ") + CT_VERSION;
+        case Updater::NewVersion: return std::string(ar ? "يوجد إصدار جديد " : "New version ") + updater.Latest();
+        case Updater::Failed: return ar ? "تعذر الاتصال بـ GitHub" : "Could not reach GitHub";
+        case Updater::Downloading:
+            snprintf(b, sizeof(b), ar ? "جاري التحميل %d%%" : "Downloading %d%%", (int)(updater.Progress() * 100));
+            return b;
+        case Updater::Ready:
+            if (updateRequested && UpdateMustWait()) return ar ? "جاهز، يتثبت لمن تسد اللعبة" : "Ready, installs when the game closes";
+            return std::string(ar ? "جاهز للتثبيت " : "Ready to install ") + updater.Latest();
+        case Updater::DownloadFailed: return std::string(ar ? "فشل التحميل: " : "Download failed: ") + updater.Error();
+        default: return std::string(ar ? "الإصدار " : "Version ") + CT_VERSION;
     }
 }

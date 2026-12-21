@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(CT_ENGINE VERSION 1.8.0 LANGUAGES CXX)
+project(CT_ENGINE VERSION 1.9.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,7 +25,7 @@ if(WIN32)
     ${CORE_SOURCES} ${IMGUI_SOURCES} res/app.rc)
   target_include_directories(CT.ENGINE PRIVATE ${IMGUI})
   target_compile_definitions(CT.ENGINE PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-  target_link_libraries(CT.ENGINE PRIVATE d3d11 dxgi d3dcompiler opengl32 windowscodecs winhttp comdlg32 shell32 ole32 user32 gdi32 dwmapi)
+  target_link_libraries(CT.ENGINE PRIVATE d3d11 dxgi d3dcompiler opengl32 windowscodecs winhttp version bcrypt comdlg32 shell32 ole32 user32 gdi32 dwmapi)
 
   add_executable(TestGame tests/TestGame/main.cpp)
   target_compile_definitions(TestGame PRIVATE _CRT_SECURE_NO_WARNINGS)
