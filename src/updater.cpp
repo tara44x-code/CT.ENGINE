@@ -72,7 +72,7 @@ static std::string JsonValue(const std::string& j, const std::string& key, size_
     return out;
 }
 
-static bool HttpGet(const std::wstring& url, std::string* body, HANDLE file, long long expect, std::atomic<float>* progress, std::string& err) {
+static bool HttpGet(const std::wstring& url, std::string* body, HANDLE file, long long expect, std::atomic<float>* progress, std::string& err, bool useToken = true) {
     URL_COMPONENTSW uc = {sizeof(uc)};
     wchar_t host[256] = {0}, path[2048] = {0};
     uc.lpszHostName = host;
@@ -89,8 +89,14 @@ static bool HttpGet(const std::wstring& url, std::string* body, HANDLE file, lon
                     : nullptr;
     if (r) {
         std::wstring headers = L"Accept: application/vnd.github+json, application/octet-stream\r\n";
-        wchar_t tok[256];  // only the automated tests set this, to stay under the anonymous API limit
-        if (GetEnvironmentVariableW(L"CT_GITHUB_TOKEN", tok, 256) > 0 && wcsstr(host, L"api.github.com")) headers += L"Authorization: Bearer " + std::wstring(tok) + L"\r\n";
+        // only the automated tests set this, to stay under the anonymous API limit (tokens can be long)
+        DWORD need = useToken && wcsstr(host, L"api.github.com") ? GetEnvironmentVariableW(L"CT_GITHUB_TOKEN", nullptr, 0) : 0;
+        if (need > 1) {
+            std::wstring tok(need, L'\0');
+            DWORD n = GetEnvironmentVariableW(L"CT_GITHUB_TOKEN", &tok[0], need);
+            tok.resize(n);
+            if (n > 0 && n < need) headers += L"Authorization: Bearer " + tok + L"\r\n";
+        }
         if (WinHttpSendRequest(r, headers.c_str(), (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) && WinHttpReceiveResponse(r, nullptr)) {  // follows redirects
             DWORD status = 0, len = sizeof(status);
             WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &len, WINHTTP_NO_HEADER_INDEX);
@@ -211,7 +217,13 @@ std::string Updater::Error() {
 
 void Updater::RunCheck() {
     std::string body, err;
-    bool ok = HttpGet(L"https://api.github.com/repos/" CT_REPO_OWNER L"/" CT_REPO_NAME L"/releases?per_page=1", &body, nullptr, 0, nullptr, err);
+    const wchar_t* api = L"https://api.github.com/repos/" CT_REPO_OWNER L"/" CT_REPO_NAME L"/releases?per_page=1";
+    bool ok = HttpGet(api, &body, nullptr, 0, nullptr, err);
+    if (!ok && err == "HTTP 401") {  // a token that GitHub refuses: ask like every user does, without one
+        Log("update check: token refused, asking without it");
+        body.clear(); err.clear();
+        ok = HttpGet(api, &body, nullptr, 0, nullptr, err, false);
+    }
     std::string tag = ok ? JsonValue(body, "tag_name") : "";
     if (tag.empty()) {
         std::lock_guard<std::mutex> l(mu_);
