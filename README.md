@@ -66,6 +66,21 @@
 
 جرّب أول شي `TestGame.exe` ويه `TestGame.CT`: إذا الصحة تثبت على 100 والفلوس تصير 999999، فالبرنامج يشتغل على جهازك.
 
+## أجهزة الألعاب المحمولة: Steam Deck وROG Ally
+
+ترينرات FLiNG وأغلب الترينرات تحتاج أزرار **Numpad**، وهالأجهزة ما بيها كيبورد. CT.ENGINE يضغط أزرار الترينر بدالك، **بدون كيبورد خارجي**:
+
+- زر **«ضغط»** لكل تفعيل، باللوحة أو باللوحة الصغيرة اللي تطلع من **الدائرة العائمة** فوق اللعبة، وتشتغل باللمس.
+- **التفعيل التلقائي**: تختار التفعيلات مرة وحدة، والبرنامج يفعّلها لحاله بعد ما تبدي اللعبة.
+- يشغّل الترينر ويه اللعبة، ويحفظ قائمة الأزرار وأسماءها لكل لعبة.
+- يعرف شنو شغال وشنو مطفي، ويكتب كل شي بملف `CT error.txt` لحاله.
+
+**ROG Ally (ويندوز):** شغّل `CT.ENGINE.exe` مباشرة ويه اللعبة.
+
+**Steam Deck (Proton):** لازم البرنامج يشتغل **بنفس Proton prefix مال اللعبة** حتى يشوفها. مثلاً بوضع سطح المكتب: `protontricks-launch --appid <رقم اللعبة> CT.ENGINE.exe`.
+
+> البرنامج مجرّب لحد هسه على ويندوز وWinlator وGameNative. على Steam Deck وROG Ally بعده ما تجرّب. إذا جربته دز ملف `CT error.txt`.
+
 ## الميزات
 
 - استدعاء ملفات CT: العناوين الثابتة، و`game.exe+offset`، والمؤشرات المتسلسلة (Pointers)، والمجموعات.
@@ -105,5 +120,7 @@ cmake --build build --config Release
 **CT.ENGINE** loads Cheat Engine tables (`.CT`) and lets you toggle them from a phone-sized panel or a floating bubble over **offline** PC games, on Windows and inside Winlator / GameHub on Android. Developer: **مهند سات لنك** · Project: https://github.com/tara44x-code/CT.ENGINE
 
 Supported now: static and `module+offset` addresses, pointer chains, groups, value types Byte/2/4/8 bytes/Float/Double, freezing and editing, a memory scanner, hotkeys (`Insert`, `Ctrl+F1..F12`), tray icon, themes, Arabic/English UI and update checks. Auto Assembler scripts are listed but not executed yet.
+
+**Handheld PCs (Steam Deck, ROG Ally):** most trainers (FLiNG and others) expect **Numpad** keys, and these devices have no keyboard. CT.ENGINE presses the trainer's keys for you, with **no external keyboard**: a touch **Press** button for each option (in the panel or the mini panel from the floating bubble), **auto presses** after the game starts, the trainer started with the game, and your key list saved per game. ROG Ally (Windows): run `CT.ENGINE.exe` next to the game. Steam Deck (Proton): run it **inside the game's Proton prefix** so it can see the game, e.g. `protontricks-launch --appid <id> CT.ENGINE.exe`. Tested so far on Windows, Winlator and GameNative; not yet on Steam Deck or ROG Ally.
 
 Third-party: [Dear ImGui](https://github.com/ocornut/imgui) (MIT, `third_party/imgui/LICENSE.txt`), DejaVu Sans fonts (`res/DejaVu-LICENSE.txt`).
