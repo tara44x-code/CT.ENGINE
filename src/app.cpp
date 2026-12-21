@@ -162,11 +162,28 @@ void App::Tick() {
     }
     for (int ti; PlatformTakeTrigger(ti);) PressTrainerKeyFrom((size_t)ti, "screen");
     if (trainerStartAt > 0 && now >= trainerStartAt) { trainerStartAt = -1; StartTrainer(); }
+    if (codeCheckAt[0] > 0 && now >= codeCheckAt[0]) { codeCheckAt[0] = -1; CheckCode(false); }
+    if (codeCheckAt[1] > 0 && now >= codeCheckAt[1]) { codeCheckAt[1] = -1; CheckCode(true); }
+    if (settings.autoReport) {
+        if (proc.Attached() && trainerPid && now - lastAutoReport > 60.0 && autoReportAt < 0) ScheduleAutoReport(0);  // every minute while playing
+        if (autoReportAt > 0 && now >= autoReportAt) {
+            autoReportAt = -1;
+            lastAutoReport = now;
+            RunReport(false);
+            autoReportPath = reportPath;
+            PlatformLog("CT error saved by itself: " + reportPath);
+            if (!autoReportToldUser && !reportPath.empty()) {
+                autoReportToldUser = true;
+                Toast(settings.arabic ? "ملف CT error ينحفظ لحاله بالتنزيلات" : "CT error is saved by itself (Downloads)");
+            }
+        }
+    }
     TickTrainerSequence(now);
     bool watching = now - launchTime < 90.0;  // just launched: follow launchers to the real game
     if (proc.Attached() && !proc.Alive()) {
         proc.Detach();  // cheats stay armed for the next start
         if (!watching) Toast(settings.arabic ? "اللعبة انغلقت" : "The game closed");
+        if (!trainer.path.empty()) { TrainerEvent("game closed"); ScheduleAutoReport(1.0); }
     }
     if (watching) {
         std::string hint = LowerAsciiCopy(table.processHint);
@@ -713,7 +730,15 @@ std::vector<std::string> App::Diagnose() {
             f.push_back(ar ? "قسم من الضغطات صارت والتراينر مسدود. هذني ما توصل له" : "Some presses happened while the trainer was closed; those never reached it");
         if (trainer.screenKeys && inst && seen > 0 && tr == 0)
             f.push_back(ar ? "أزرار الشاشة وصلت للبرنامج بس ولا وحدة منها مربوطة بزر تراينر. اربطها من اسم الزر" : "Screen keys reached CT.ENGINE but none is linked to a trainer key");
-        if (sent > notRunning && notRunning == 0)
+        if (codeChanges > 0 && !settings.codeRefresh)
+            f.push_back(ar ? "التراينر غيّر كود اللعبة. إذا التفعيل ما يبين باللعبة، شغّل «إنعاش كود اللعبة» من قائمة التراينر (مهم بـ Winlator)"
+                           : "The trainer changed the game code. If nothing shows in the game, turn on \"refresh game code\" in the trainer list (matters in Winlator)");
+        if (codeChanges > 0 && settings.codeRefresh && codeTouchFails > 0)
+            f.push_back(ar ? "إنعاش كود اللعبة فشل مرة أو أكثر. التفاصيل بقسم presses تحت" : "Refreshing the game code failed at least once; details under presses below");
+        if (codeNoChange > 0 && codeChanges == 0 && notRunning == 0)
+            f.push_back(ar ? "التراينر استلم الأزرار بس ما غيّر ولا بايت بكود اللعبة. يا هو يغيّر قيم بس، يا هو مو مربوط بهاي اللعبة (جرب تسده وتفتحه بعد ما تدخل المرحلة)"
+                           : "The trainer got the keys but changed no byte of the game code: it either changes values only, or it is not tied to this game (close it and open it again inside a level)");
+        if (sent > notRunning && notRunning == 0 && codeChanges == 0 && codeNoChange == 0)
             f.push_back(ar ? "الأزرار وصلت للتراينر وهو شغال. إذا طلع صوت التفعيل بس ما صار شي باللعبة: غالباً نسخة التراينر ما تطابق نسخة اللعبة (ستيم أو غيرها، ورقم التحديث)، أو التفعيل يحتاج تكون داخل المرحلة مو بالقائمة"
                            : "Keys reached the running trainer. If it beeped but nothing changed in the game, the trainer most likely does not match this game version (store and update number), or the cheat needs you inside a level, not in a menu");
     }
@@ -816,7 +841,15 @@ std::string App::BuildReport() {
                  k.name.c_str());
         r += b;
     }
-    r += "presses:\r\n";
+    snprintf(b, sizeof(b), "code watch: baseline=%zu KB base=0x%llX changes_found=%d no_change=%d refresh=%d done=%d failed=%d bits=%d\r\n",
+             codeWatch.Bytes() / 1024, (unsigned long long)codeWatch.Base(), codeChanges, codeNoChange, settings.codeRefresh ? 1 : 0, codeTouches, codeTouchFails,
+             proc.Attached() ? (proc.Is64() ? 64 : 32) : 0);
+    r += b;
+    {
+        std::string em = PlatformEmulatorInfo();
+        r += "emulator settings:\r\n" + (em.empty() ? std::string("  (none visible)\r\n") : em);
+    }
+    r += "presses and events (newest last):\r\n";
     for (auto& l : pressLog) r += "  " + l + "\r\n";
     if (pressLog.empty()) r += "  (none yet)\r\n";
     r += "\r\n[running programs]\r\n";
@@ -904,13 +937,20 @@ void App::PressTrainerKeyFrom(size_t i, const char* source) {
     const TrainerKey k = trainer.keys[i];
     bool running = TrainerRunning();
     std::string front = PlatformForegroundTitle();
+    CodeBeforePress(HotkeyName(k.vk, k.mods) + " \"" + k.name + "\"");
     bool sent = PlatformSendKey(k.vk, k.mods);
+    if (proc.Attached() && codeWatch.Has()) {  // look at the game's code shortly after (trainers patch within a second or two)
+        double t = PlatformTime();
+        codeCheckAt[0] = t + 1.5;
+        codeCheckAt[1] = t + 4.0;
+    }
     char b[400];
     snprintf(b, sizeof(b), "%.1fs  %-6s  %-10s  \"%s\"  sent=%d trainer_running=%d game=%s front=\"%s\"", PlatformTime(), source, HotkeyName(k.vk, k.mods).c_str(), k.name.c_str(),
              sent ? 1 : 0, running ? 1 : 0, proc.Attached() ? proc.Exe().c_str() : "-", front.c_str());
     pressLog.push_back(b);
-    if (pressLog.size() > 40) pressLog.erase(pressLog.begin());
+    if (pressLog.size() > 60) pressLog.erase(pressLog.begin());
     PlatformLog(std::string("trainer press: ") + b);
+    ScheduleAutoReport(6.0);  // after the code checks
     bool ar = settings.arabic;
     Toast(std::string(ar ? "ضغط " : "Pressed ") + HotkeyName(k.vk, k.mods) + "  ·  " + k.name + (running ? "" : (ar ? "  (التراينر مو شغال)" : "  (trainer not running)")));
 }
@@ -1210,8 +1250,9 @@ void App::TrainerEvent(const std::string& line) {
     char b[48];
     snprintf(b, sizeof(b), "%.1fs  event   ", PlatformTime());
     pressLog.push_back(b + line);
-    if (pressLog.size() > 40) pressLog.erase(pressLog.begin());
+    if (pressLog.size() > 60) pressLog.erase(pressLog.begin());
     PlatformLog("trainer guard: " + line);
+    ScheduleAutoReport(3.0);
 }
 
 // A trainer finds the game once. If the game then replaces its process (a launcher, a restart, a second
@@ -1263,4 +1304,60 @@ void App::TickTrainerGuard(double now) {
         Toast(ar ? "التراينر مربوط بنسخة اللعبة القديمة. سدّه وشغّله من جديد" : "The trainer is tied to the old game process. Close it and start it again");
         toastUntil = now + 8;
     }
+}
+
+// ---- code watch ----------------------------------------------------------------------------------
+void App::CodeBeforePress(const std::string& keyName) {
+    if (!proc.Attached()) return;
+    if (codeCheckAt[0] > 0 || codeCheckAt[1] > 0) {  // the previous press has not been looked at yet: do it now
+        codeCheckAt[0] = codeCheckAt[1] = -1;
+        CheckCode(true);
+    }
+    codeKey = keyName;
+    codeKeyChanged = false;
+    if (!codeWatch.Has() || codeWatch.Pid() != proc.Pid()) {
+        std::string err;
+        double t0 = PlatformTime();
+        if (codeWatch.Snapshot(proc, err)) {
+            char b[160];
+            snprintf(b, sizeof(b), "code watch: copied %zu KB of game code in %.0f ms", codeWatch.Bytes() / 1024, (PlatformTime() - t0) * 1000);
+            TrainerEvent(b);
+        } else {
+            TrainerEvent("code watch: cannot read the game code (" + err + ")");
+        }
+    }
+}
+
+void App::CheckCode(bool final) {
+    if (!proc.Attached() || !codeWatch.Has()) return;
+    std::vector<CodeChange> ch;
+    std::string err;
+    if (!codeWatch.Diff(proc, ch, err)) { TrainerEvent("code watch: " + err); return; }
+    if (!ch.empty()) {
+        codeKeyChanged = true;
+        codeChanges++;
+        size_t bytes = 0;
+        for (auto& c : ch) bytes += c.len;
+        char b[200];
+        snprintf(b, sizeof(b), "code   %s: the trainer changed the game code, %zu places, %zu bytes", codeKey.c_str(), ch.size(), bytes);
+        TrainerEvent(b);
+        for (size_t i = 0; i < ch.size() && i < 4; i++) TrainerEvent("         " + DescribeChange(ch[i], codeWatch.Base()));
+        if (settings.codeRefresh) {
+            std::string terr;
+            double t0 = PlatformTime();
+            bool ok = TouchCodeFromInside(proc, ch, terr);
+            ok ? codeTouches++ : codeTouchFails++;
+            snprintf(b, sizeof(b), "code   refresh from inside the game: %s (%.0f ms) %s", ok ? "done" : "failed", (PlatformTime() - t0) * 1000, terr.c_str());
+            TrainerEvent(b);
+        }
+    } else if (final && !codeKeyChanged) {
+        codeNoChange++;
+        TrainerEvent("code   " + codeKey + ": no change in the game code (the trainer changed only values, or it is not working on this game)");
+    }
+}
+
+void App::ScheduleAutoReport(double delay) {
+    if (!settings.autoReport) return;
+    double at = PlatformTime() + delay;
+    if (autoReportAt < 0 || at < autoReportAt) autoReportAt = at;
 }

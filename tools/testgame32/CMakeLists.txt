@@ -1,0 +1,5 @@
+# 32-bit TestGame for the code touch test (many older games, like DmC, are 32-bit)
+cmake_minimum_required(VERSION 3.16)
+project(TestGame32 CXX)
+add_executable(TestGame32 ../../tests/TestGame/main.cpp)
+target_compile_definitions(TestGame32 PRIVATE _CRT_SECURE_NO_WARNINGS)

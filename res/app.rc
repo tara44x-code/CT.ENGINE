@@ -7,8 +7,8 @@
 103 RCDATA "logo.png"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,10,2,0
- PRODUCTVERSION 1,10,2,0
+ FILEVERSION 1,11,0,0
+ PRODUCTVERSION 1,11,0,0
  FILEOS 0x40004L
  FILETYPE 0x1L
 BEGIN
@@ -18,12 +18,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "مهند سات لنك"
             VALUE "FileDescription", "CT.ENGINE - Cheat table trainer with floating bubble"
-            VALUE "FileVersion", "1.10.2"
+            VALUE "FileVersion", "1.11.0"
             VALUE "InternalName", "CT.ENGINE"
             VALUE "LegalCopyright", "مهند سات لنك - github.com/tara44x-code/CT.ENGINE"
             VALUE "OriginalFilename", "CT.ENGINE.exe"
             VALUE "ProductName", "CT.ENGINE"
-            VALUE "ProductVersion", "1.10.2"
+            VALUE "ProductVersion", "1.11.0"
         END
     END
     BLOCK "VarFileInfo"

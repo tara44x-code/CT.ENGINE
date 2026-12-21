@@ -29,6 +29,7 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 int RunSelfTest(App& app, const std::wstring& ctPath, const std::string& exeName, const std::wstring& logPath);
 int RunLaunchTest(App& app, const std::wstring& exePath, const std::wstring& logPath);
 int RunUpdateTest(App& app, const std::wstring& logPath);
+int RunTouchTest(App& app, const std::wstring& exePath, const std::wstring& logPath);
 
 #define IDI_APP 1
 #define IDR_FONT_REGULAR 101
@@ -415,6 +416,25 @@ void PlatformTranslatorStats(int& seen, int& translated, int& lastVk, bool& inst
     translated = g_trigDone;
     lastVk = g_trigLast;
     installed = g_hookInstalled;
+}
+
+std::string PlatformEmulatorInfo() {
+    std::string out;
+    wchar_t* env = GetEnvironmentStringsW();
+    if (!env) return out;
+    int n = 0;
+    for (wchar_t* e = env; *e && n < 40; e += wcslen(e) + 1) {
+        std::string s = ToUtf8(e), up = s;
+        for (auto& c : up) c = (char)toupper((unsigned char)c);
+        if (up.rfind("BOX64", 0) == 0 || up.rfind("BOX86", 0) == 0 || up.rfind("WINEESYNC", 0) == 0 || up.rfind("WINEFSYNC", 0) == 0 ||
+            up.rfind("WINE_", 0) == 0 || up.rfind("WINEDEBUG", 0) == 0) {
+            if (s.size() > 160) s.resize(160);
+            out += "  " + s + "\r\n";
+            n++;
+        }
+    }
+    FreeEnvironmentStringsW(env);
+    return out;
 }
 
 std::string PlatformForegroundTitle() {
@@ -1240,7 +1260,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     g_shotMode = arg(1) == L"--shot";
 
     if (g_shotMode) CreateDirectoryW(arg(2).c_str(), nullptr);
-    if (!selftest && arg(1) != L"--selftest-launch" && arg(1) != L"--selftest-update") g_logFile = _wfopen((g_shotMode ? arg(2) + L"\\CT.ENGINE.log" : LogPath()).c_str(), L"w");
+    if (!selftest && arg(1) != L"--selftest-launch" && arg(1) != L"--selftest-update" && arg(1) != L"--selftest-touch") g_logFile = _wfopen((g_shotMode ? arg(2) + L"\\CT.ENGINE.log" : LogPath()).c_str(), L"w");
     SetUnhandledExceptionFilter(CrashFilter);
     Log("CT.ENGINE %s starting", CT_VERSION);
     {
@@ -1252,7 +1272,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     bool justUpdated = has(L"--updated") || has(L"--rolledback");
-    if (!selftest && !g_shotMode && arg(1) != L"--selftest-launch" && arg(1) != L"--selftest-update") {
+    if (!selftest && !g_shotMode && arg(1) != L"--selftest-launch" && arg(1) != L"--selftest-update" && arg(1) != L"--selftest-touch") {
         HANDLE mtx = CreateMutexW(nullptr, TRUE, L"CT.ENGINE.single.instance");
         for (int i = 0; justUpdated && mtx && GetLastError() == ERROR_ALREADY_EXISTS && i < 40; i++) {  // the previous version is closing
             CloseHandle(mtx);
@@ -1272,6 +1292,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     g_app.settings.Load();
     if (selftest) return RunSelfTest(g_app, arg(2), ToUtf8(arg(3)), arg(4).empty() ? L"selftest.log" : arg(4));
     if (arg(1) == L"--selftest-launch") return RunLaunchTest(g_app, arg(2), arg(3).empty() ? L"launchtest.log" : arg(3));
+    if (arg(1) == L"--selftest-touch") return RunTouchTest(g_app, arg(2), arg(3).empty() ? L"touchtest.log" : arg(3));
     if (arg(1) == L"--selftest-update") return RunUpdateTest(g_app, arg(2).empty() ? L"updatetest.log" : arg(2));
 
     ImGui_ImplWin32_EnableDpiAwareness();

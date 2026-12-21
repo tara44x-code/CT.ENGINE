@@ -8,6 +8,7 @@
 #include "cttable.h"
 #include "memory.h"
 #include "settings.h"
+#include "codewatch.h"
 #include "updater.h"
 
 struct ImFont;
@@ -137,6 +138,19 @@ struct App {
     double trainerSince = 0, gamePidSince = 0;
     bool staleWarned = false;
     void TickTrainerGuard(double now);
+    // code watch: did the trainer change the game's code, and refresh it for Box64
+    CodeWatch codeWatch;
+    double codeCheckAt[2] = {-1, -1};
+    std::string codeKey;          // the trainer key the pending check belongs to
+    bool codeKeyChanged = false;
+    int codeChanges = 0, codeTouches = 0, codeTouchFails = 0, codeNoChange = 0;
+    void CodeBeforePress(const std::string& keyName);
+    void CheckCode(bool final);
+    // the CT error file, written by itself (no button needed while the game is in front)
+    double autoReportAt = -1, lastAutoReport = -1e9;
+    bool autoReportToldUser = false;
+    std::string autoReportPath;
+    void ScheduleAutoReport(double delay);
     void TrainerEvent(const std::string& line);
     double trainerCheckAt = 0;
     void TickUpdate();
@@ -254,3 +268,4 @@ void PlatformSetTriggers(const int* map256, bool enabled);  // map[vk] = trainer
 bool PlatformTakeTrigger(int& index);                       // next on-screen press to handle
 void PlatformTranslatorStats(int& seen, int& translated, int& lastVk, bool& installed);
 std::string PlatformForegroundTitle();
+std::string PlatformEmulatorInfo();  // BOX64_*, BOX86_*, WINE* settings visible to the program (Winlator)

@@ -517,8 +517,20 @@ void DrawTrainerKeys(ImDrawList* dl, float cw, bool rtl) {
         A->SaveTrainer();
         A->RebuildTriggers();
     }
+    TextStart(dl, fl, 0, ay + Sc(122), A->fontRegular, 12.5f, kText, A->Tr("إنعاش كود اللعبة بعد التفعيل", "Refresh game code after a press"));
+    TextStart(dl, fl, 0, ay + Sc(140), A->fontRegular, 10.5f, kMuted, A->Tr("مهم بـ Winlator، حتى Box64 يشوف تغيير التراينر", "For Winlator: lets Box64 see the trainer's change"));
+    if (Toggle("##tcode", ImVec2(fl.End(0, Sc(46)), ay + Sc(122)), A->settings.codeRefresh, true, 46, 26)) {
+        A->settings.codeRefresh = !A->settings.codeRefresh;
+        A->settingsDirty = true;
+    }
+    TextStart(dl, fl, 0, ay + Sc(164), A->fontRegular, 12.5f, kText, A->Tr("حفظ ملف CT error تلقائياً", "Save CT error by itself"));
+    TextStart(dl, fl, 0, ay + Sc(182), A->fontRegular, 10.5f, kMuted, A->Tr("وانت داخل اللعبة، بدون ما تضغط شي", "While you play, no button needed"));
+    if (Toggle("##tarep", ImVec2(fl.End(0, Sc(46)), ay + Sc(164)), A->settings.autoReport, true, 46, 26)) {
+        A->settings.autoReport = !A->settings.autoReport;
+        A->settingsDirty = true;
+    }
     ImGui::SetCursorScreenPos(fp);
-    ImGui::Dummy(ImVec2(cw, Sc(210)));
+    ImGui::Dummy(ImVec2(cw, Sc(294)));
 }
 
 void DrawCheatList(float W, float y, float h) {

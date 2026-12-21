@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(CT_ENGINE VERSION 1.10.2 LANGUAGES CXX)
+project(CT_ENGINE VERSION 1.11.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,11 +17,11 @@ set(IMGUI_SOURCES
   ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/imgui_tables.cpp ${IMGUI}/imgui_widgets.cpp
   ${IMGUI}/backends/imgui_impl_win32.cpp ${IMGUI}/backends/imgui_impl_dx11.cpp ${IMGUI}/backends/imgui_impl_opengl2.cpp)
 
-set(CORE_SOURCES src/xml.cpp src/cttable.cpp src/arabic.cpp)
+set(CORE_SOURCES src/xml.cpp src/cttable.cpp src/arabic.cpp src/codediff.cpp)
 
 if(WIN32)
   add_executable(CT.ENGINE WIN32
-    src/main.cpp src/render.cpp src/app.cpp src/ui.cpp src/memory.cpp src/settings.cpp src/updater.cpp src/selftest.cpp
+    src/main.cpp src/render.cpp src/app.cpp src/ui.cpp src/memory.cpp src/settings.cpp src/updater.cpp src/selftest.cpp src/codewatch.cpp
     ${CORE_SOURCES} ${IMGUI_SOURCES} res/app.rc)
   target_include_directories(CT.ENGINE PRIVATE ${IMGUI})
   target_compile_definitions(CT.ENGINE PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)

@@ -29,6 +29,8 @@ struct Settings {
     int bubbleOpacity = 100;  // %
     bool autoUpdate = true;
     bool autoInstall = false;    // download and install a new version without asking
+    bool codeRefresh = false;    // after a trainer press, let the game rewrite changed code (Box64 in Winlator)
+    bool autoReport = true;      // keep "CT error.txt" up to date by itself while a game runs
     bool startWithWindows = false;
     bool notify = true;
     bool panelTopmost = true;

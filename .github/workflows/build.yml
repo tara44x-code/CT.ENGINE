@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Unit tests (Linux)
         run: |
-          g++ -std=c++17 -O1 -fsanitize=address,undefined tests/unit_tests.cpp src/xml.cpp src/cttable.cpp src/arabic.cpp -o unit_tests
+          g++ -std=c++17 -O1 -fsanitize=address,undefined tests/unit_tests.cpp src/xml.cpp src/cttable.cpp src/arabic.cpp src/codediff.cpp -o unit_tests
           ./unit_tests
       - name: Click tests on the real UI code (buttons, back, overlays)
         run: |
@@ -70,6 +70,20 @@ jobs:
           Get-Process TestGame -ErrorAction SilentlyContinue | Stop-Process
           if ($p.ExitCode -ne 0) { throw "launch test failed with code $($p.ExitCode)" }
 
+      - name: Code touch inside a running game, 64-bit and 32-bit (what a trainer patches, refreshed for Box64)
+        shell: pwsh
+        run: |
+          cmake -S tools/testgame32 -B build32 -A Win32
+          cmake --build build32 --config Release
+          $fail = 0
+          foreach ($g in @(@("$PWD\build\bin\TestGame.exe", "touch64.log"), @("$PWD\build32\Release\TestGame32.exe", "touch32.log"))) {
+            $p = Start-Process -FilePath build\bin\CT.ENGINE.exe -ArgumentList '--selftest-touch', $g[0], "$PWD\$($g[1])" -Wait -PassThru
+            Get-Content $g[1]
+            if ($p.ExitCode -ne 0) { $fail++ }
+          }
+          Get-Process TestGame, TestGame32 -ErrorAction SilentlyContinue | Stop-Process
+          if ($fail) { throw "code touch test failed" }
+
       - name: Update round trip (download the newest release, verify, swap, roll back)
         shell: pwsh
         continue-on-error: ${{ startsWith(github.ref, 'refs/tags/') }}  # never keeps a release without its exe
@@ -109,7 +123,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory pub | Out-Null
-          Copy-Item shots\*.png, shots\CT.ENGINE.log, selftest.log, launchtest.log, updatetest.log pub\
+          Copy-Item shots\*.png, shots\CT.ENGINE.log, selftest.log, launchtest.log, updatetest.log, touch64.log, touch32.log pub\
           Copy-Item "build\bin\CT error.txt" "pub\CT error (example).txt" -ErrorAction SilentlyContinue
           New-Item -ItemType Directory pub\opengl | Out-Null
           Copy-Item shots-gl\*.png, shots-gl\CT.ENGINE.log pub\opengl\
@@ -151,6 +165,8 @@ jobs:
             game-report.txt
             launchtest.log
             updatetest.log
+            touch64.log
+            touch32.log
             shots/
             shots-gl/
 

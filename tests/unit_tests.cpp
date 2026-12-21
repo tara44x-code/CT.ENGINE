@@ -7,6 +7,7 @@
 #include <string>
 
 #include "../src/arabic.h"
+#include "../src/codewatch.h"
 #include "../src/cttable.h"
 #include "../src/xml.h"
 
@@ -171,7 +172,33 @@ static void TestArabic() {
     CHECK(HasArabic("\xd8\xa8") && !HasArabic("abc"));
 }
 
+static void TestCodeDiff() {
+    std::vector<uint8_t> a(10000, 0xCC), b = a;
+    std::vector<CodeChange> out;
+    DiffBytes(a.data(), b.data(), a.size(), 0x401000, out);
+    CHECK(out.empty());
+    b[100] = 0xE9; b[101] = 0x11; b[104] = 0x22;  // one patch with a small gap: one range
+    b[5000] = 0x90;                               // another place
+    b[9999] = 0x01;                               // the very last byte
+    DiffBytes(a.data(), b.data(), a.size(), 0x401000, out);
+    CHECK(out.size() == 3);
+    if (out.size() == 3) {
+        CHECK(out[0].addr == 0x401000 + 100 && out[0].len == 5 && out[0].before[0] == 0xCC && out[0].after[0] == 0xE9 && out[0].after[4] == 0x22);
+        CHECK(out[1].addr == 0x401000 + 5000 && out[1].len == 1);
+        CHECK(out[2].addr == 0x401000 + 9999 && out[2].len == 1 && out[2].after[0] == 0x01);
+        std::string d = DescribeChange(out[0], 0x400000);
+        CHECK(d.find("exe+0x1064 (5 bytes) CC CC CC CC CC -> E9 11 CC CC 22") == 0);
+    }
+    // ranges further apart than 8 bytes stay separate; the cap holds
+    std::vector<uint8_t> c = a;
+    for (size_t i = 0; i < 9000; i += 20) c[i] = 0;
+    out.clear();
+    DiffBytes(a.data(), c.data(), a.size(), 0, out, 50);
+    CHECK(out.size() == 50 && out[1].addr == 20);
+}
+
 int main(int argc, char** argv) {
+    TestCodeDiff();
     TestXml();
     TestCt();
     TestArabic();

@@ -68,6 +68,20 @@ void PlatformSetTriggers(const int* m, bool on) { for (int i = 0; i < 256; i++) 
 bool PlatformTakeTrigger(int& i) { if (g_trigQ.empty()) return false; i = g_trigQ.front(); g_trigQ.erase(g_trigQ.begin()); return true; }
 void PlatformTranslatorStats(int& seen, int& tr, int& last, bool& inst) { seen = tr = last = 0; inst = g_trigOn; }
 std::string PlatformForegroundTitle() { return "preview"; }
+std::string PlatformEmulatorInfo() { return "  BOX64_DYNAREC_BIGBLOCK=1\r\n"; }
+// code watch stubs: a pretend 64 KB of game code; tests change g_fakeCode to play the trainer
+static std::vector<uint8_t> g_fakeCode(65536, 0xCC);
+static int g_touches = 0;
+bool CodeWatch::Snapshot(Process&, std::string&) { secs_.clear(); Sec s; s.addr = 0x401000; s.data = g_fakeCode; secs_.push_back(s); pid_ = 4120; base_ = 0x400000; return true; }
+bool CodeWatch::Diff(Process&, std::vector<CodeChange>& out, std::string&) {
+    out.clear();
+    if (secs_.empty()) return false;
+    DiffBytes(secs_[0].data.data(), g_fakeCode.data(), g_fakeCode.size(), secs_[0].addr, out);
+    secs_[0].data = g_fakeCode;
+    return true;
+}
+size_t CodeWatch::Bytes() const { size_t n = 0; for (auto& s : secs_) n += s.data.size(); return n; }
+bool TouchCodeFromInside(Process&, const std::vector<CodeChange>&, std::string&) { g_touches++; return true; }
 // what the hook would do with a screen key
 static bool ScreenTap(int vk) { if (!g_trigOn || g_trig[vk & 255] < 0) return false; g_trigQ.push_back(g_trig[vk & 255]); return true; }
 bool Settings::LoadTrainer(const std::string&, Trainer&) const { return false; }
@@ -451,6 +465,34 @@ int main(int argc, char** argv) {
         app.launchTime = -1000; app.seqPid = 0;
         std::string e; app.AttachPid(4120, e);
         expect(app.seq == App::Seq::Done, "reattaching does not press the auto keys again for the same trainer");
+        // code watch: the trainer patches the game code after a press -> found, refreshed, saved by itself
+        app.settings.codeRefresh = true; app.settings.autoReport = true;
+        app.codeWatch.Clear(); g_touches = 0; app.codeChanges = app.codeNoChange = 0;
+        double rep0 = app.lastAutoReport;
+        app.PressTrainerKeyFrom(1, "button");
+        expect(app.codeWatch.Has(), "a press first copies the game code");
+        g_fakeCode[0x2000] = 0xE9; g_fakeCode[0x2001] = 0x10; g_fakeCode[0x2004] = 0x90;  // what a trainer does
+        advance(5.0);
+        bool found = false;
+        for (auto& l : app.pressLog) found = found || (l.find("changed the game code, 1 places, 5 bytes") != std::string::npos);
+        expect(found && app.codeChanges == 1, "the trainer's code change is found (place and size)");
+        expect(g_touches == 1 && app.codeTouches == 1, "the changed code is refreshed from inside the game");
+        advance(2.0);
+        expect(app.lastAutoReport > rep0 && app.BuildReport().find("exe+0x3000 (5 bytes) CC CC CC CC CC -> E9 10 CC CC 90") != std::string::npos,
+               "CT error is saved by itself and shows the change");
+        app.PressTrainerKeyFrom(2, "button");  // nothing changes this time
+        advance(5.0);
+        expect(app.codeNoChange == 1 && g_touches == 1, "a press without a code change is reported as such");
+        app.settings.codeRefresh = false;
+        g_fakeCode[0x3000] = 0x01;
+        app.PressTrainerKeyFrom(1, "button");
+        advance(5.0);
+        expect(g_touches == 1 && app.codeChanges == 2, "refresh switched off: found but not touched");
+        auto f = app.Diagnose();
+        bool hint = false;
+        for (auto& x : f) hint = hint || x.find("إنعاش") != std::string::npos || x.find("refresh") != std::string::npos;
+        expect(hint, "the report advises turning the refresh on");
+        app.settings.codeRefresh = true;
         g_fakeTrainerPid = 0; app.trainerCheckAt = 0; advance(1.2);
         app.trainer = Trainer(); app.trainerPid = 0; app.seq = App::Seq::Idle; app.seqTrainerPid = 0;
     }

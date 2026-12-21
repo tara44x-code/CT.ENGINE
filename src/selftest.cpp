@@ -4,6 +4,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -368,6 +369,57 @@ int RunUpdateTest(App& a, const std::wstring& logPath) {
         Log("  after rollback: CT.ENGINE.exe=%s old_left=%d", Updater::FileVersion(exe).c_str(), Updater::CanRollback() ? 1 : 0);
         Expect(Updater::FileVersion(exe) == CT_VERSION && !Updater::CanRollback(), "rollback restores this version");
     }
+    Log("%s: %d failure(s)", g_fails ? "FAILED" : "ALL PASSED", g_fails);
+    fclose(g_log);
+    return g_fails ? 1 : 0;
+}
+
+// CT.ENGINE.exe --selftest-touch <game.exe> [log]
+// Plays a trainer on a running game (64-bit or 32-bit): patch a few bytes of its code from outside, find
+// them with the code watch, then make the game rewrite them from inside. The game must keep running.
+int RunTouchTest(App& a, const std::wstring& exePath, const std::wstring& logPath) {
+    g_log = _wfopen(logPath.c_str(), L"w");
+    g_fails = 0;
+    std::string exe = ToUtf8(exePath), err;
+    unsigned long pid = 0;
+    Log("CT.ENGINE %s code touch test on %s", CT_VERSION, exe.c_str());
+    Expect(PlatformLaunch(exe, pid, err, false), "game started");
+    Sleep(1500);
+    bool att = false;
+    for (int i = 0; i < 40 && !att; i++) { att = a.proc.Attach(pid, err); if (!att) Sleep(100); }
+    Expect(att, "attached");
+    if (!att) { fclose(g_log); return 1; }
+    Log("  game is %d-bit", a.proc.Is64() ? 64 : 32);
+    CodeWatch w;
+    Expect(w.Snapshot(a.proc, err), "game code copied");
+    Log("  code: %zu KB at base 0x%llX %s", w.Bytes() / 1024, (unsigned long long)w.Base(), err.c_str());
+    uint64_t at = 0;
+    Expect(w.FindPadding(16, at), "found filler bytes to patch");
+    if (at) {
+        const uint8_t nop[5] = {0x90, 0x90, 0x90, 0x90, 0x90};
+        Expect(a.proc.Write(at, nop, 5), "patched 5 bytes from outside (like a trainer)");
+        std::vector<CodeChange> ch;
+        Expect(w.Diff(a.proc, ch, err) && ch.size() == 1 && ch[0].addr == at && ch[0].len == 5, "the code watch finds exactly that patch");
+        if (!ch.empty()) Log("  %s", DescribeChange(ch[0], w.Base()).c_str());
+        bool ok = TouchCodeFromInside(a.proc, ch, err);
+        Log("  touch: %s %s", ok ? "ok" : "failed", err.c_str());
+        Expect(ok, "the game rewrote the bytes from inside (remote thread finished, returned 0)");
+        uint8_t back[5] = {};
+        a.proc.Read(at, back, 5);
+        Expect(memcmp(back, nop, 5) == 0, "the bytes are unchanged by the touch");
+        MEMORY_BASIC_INFORMATION mbi = {};
+        VirtualQueryEx((HANDLE)a.proc.NativeHandle(), (void*)(uintptr_t)at, &mbi, sizeof(mbi));
+        Log("  page protection after: 0x%lX", mbi.Protect);
+        Expect(!(mbi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY)), "code page protection restored (not writable)");
+        Sleep(1000);
+        Expect(a.proc.Alive(), "the game is still running");
+        const uint8_t cc[5] = {0xCC, 0xCC, 0xCC, 0xCC, 0xCC};
+        a.proc.Write(at, cc, 5);
+        std::vector<CodeChange> none;
+        Expect(TouchCodeFromInside(a.proc, none, err), "nothing to touch is fine");
+    }
+    HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
+    if (h) { TerminateProcess(h, 0); CloseHandle(h); }
     Log("%s: %d failure(s)", g_fails ? "FAILED" : "ALL PASSED", g_fails);
     fclose(g_log);
     return g_fails ? 1 : 0;
