@@ -496,9 +496,9 @@ void DrawTrainerKeys(ImDrawList* dl, float cw, bool rtl) {
     float half = (cw - Sc(8)) / 2;
     Lane fl{fp.x, fp.x + cw, rtl};
     if (Button("##tadd", ImVec2(fl.Start(0, half), fp.y), ImVec2(half, Sc(34)), A->Tr("+ زر", "+ key"), 1)) A->AddTrainerKey();
-    if (Button("##tfkeys", ImVec2(fl.Start(half + Sc(8), half), fp.y), ImVec2(half, Sc(34)), A->Tr("قالب F1 - F12", "F1 - F12 keys"), 1)) A->TrainerTemplate(1);
-    if (Button("##tfling", ImVec2(fl.Start(0, half), fp.y + Sc(42)), ImVec2(half, Sc(34)), A->Tr("قالب FLiNG جديد", "FLiNG (new)"), 1)) A->TrainerTemplate(0);
-    if (Button("##tflingold", ImVec2(fl.Start(half + Sc(8), half), fp.y + Sc(42)), ImVec2(half, Sc(34)), A->Tr("قالب FLiNG قديم", "FLiNG (old)"), 1)) A->TrainerTemplate(2);
+    if (Button("##tfkeys", ImVec2(fl.Start(half + Sc(8), half), fp.y), ImVec2(half, Sc(34)), A->Tr("ترتيب أزرار F1 - F12", "Layout: F1 - F12"), 1)) A->TrainerTemplate(1);
+    if (Button("##tfling", ImVec2(fl.Start(0, half), fp.y + Sc(42)), ImVec2(half, Sc(34)), A->Tr("ترتيب FLiNG الجديد", "Layout: FLiNG new"), 1)) A->TrainerTemplate(0);
+    if (Button("##tflingold", ImVec2(fl.Start(half + Sc(8), half), fp.y + Sc(42)), ImVec2(half, Sc(34)), A->Tr("ترتيب FLiNG القديم", "Layout: FLiNG old"), 1)) A->TrainerTemplate(2);
     float ay = fp.y + Sc(88);
     TextStart(dl, fl, 0, ay + Sc(4), A->fontRegular, 12.5f, kText, A->Tr("يشتغل ويه اللعبة", "Start with the game"));
     if (Toggle("##tauto", ImVec2(fl.End(0, Sc(46)), ay), A->trainer.autoStart, true, 46, 26)) { A->trainer.autoStart = !A->trainer.autoStart; A->SaveTrainer(); }

@@ -284,6 +284,40 @@ int RunLaunchTest(App& a, const std::wstring& exePath, const std::wstring& logPa
             Ticks(a, 2);
         }
     }
+    {   // trainer guard: the game replaces its process; the trainer must follow it, not stay on the dead one
+        std::wstring fake = ExeDir() + L"\\FakeTrainer.exe";
+        CopyFileW(exePath.c_str(), fake.c_str(), FALSE);
+        a.trainer = Trainer();
+        a.trainer.path = ToUtf8(fake);
+        a.trainer.autoStart = true;
+        a.trainer.autoSeq = false;
+        a.trainerGame = a.TrainerGameKey();
+        a.SaveTrainer();
+        a.trainerCheckAt = 0;
+        a.StartTrainer();
+        for (int i = 0; i < 60 && !a.trainerPid; i++) Ticks(a, 1);
+        unsigned long t1 = a.trainerPid, g1 = a.proc.Pid();
+        Log("  guard: trainer %lu tied to game %lu", t1, a.trainerGamePid);
+        Expect(t1 && a.trainerGamePid == g1, "guard ties the trainer to the game process");
+        HANDLE gh = OpenProcess(PROCESS_TERMINATE, FALSE, g1);  // the game restarts itself
+        if (gh) { TerminateProcess(gh, 0); CloseHandle(gh); }
+        Sleep(400);
+        Ticks(a, 3);
+        std::string e;
+        Expect(a.LaunchGame(exe, e), "the game comes back as a new process");
+        for (int i = 0; i < 120 && (a.trainerPid == 0 || a.trainerPid == t1); i++) Ticks(a, 1);
+        Log("  guard: game %lu -> %lu, trainer %lu -> %lu (old alive=%d), tied to %lu", g1, a.proc.Pid(), t1, a.trainerPid, PlatformPidAlive(t1) ? 1 : 0, a.trainerGamePid);
+        Expect(a.trainerPid && a.trainerPid != t1 && !PlatformPidAlive(t1), "the stale trainer was closed and started again");
+        Expect(a.trainerGamePid == a.proc.Pid() && a.proc.Pid() != g1, "the new trainer is tied to the new game process");
+        std::string rep = a.BuildReport();
+        Expect(rep.find("restarting the trainer") != std::string::npos, "the report shows the trainer restart");
+        PlatformKillProcess(a.trainerPid);
+        a.trainer = Trainer();
+        a.trainerGame = a.TrainerGameKey();
+        a.SaveTrainer();
+        a.trainerCheckAt = 0;
+        Ticks(a, 2);
+    }
     Expect(!a.settings.library.empty() && LowerAsciiCopy(a.settings.library[0].path) == LowerAsciiCopy(exe) &&
                LowerAsciiCopy(BaseName(a.settings.library[0].ct)) == "testgame.ct",
            "game added to the library with its CT");

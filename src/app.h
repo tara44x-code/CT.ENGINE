@@ -132,6 +132,12 @@ struct App {
     void SortNum0First();
     std::vector<std::string> pressLog;          // newest last, for the CT error report
     bool trainerRunningCached = false;
+    // trainer guard: which game process the running trainer belongs to
+    unsigned long trainerPid = 0, trainerGamePid = 0, seqTrainerPid = 0, lastGamePid = 0;
+    double trainerSince = 0, gamePidSince = 0;
+    bool staleWarned = false;
+    void TickTrainerGuard(double now);
+    void TrainerEvent(const std::string& line);
     double trainerCheckAt = 0;
     void TickUpdate();
     void RequestUpdate();                 // "update now"
@@ -227,7 +233,9 @@ bool PlatformFileExists(const std::string& path);
 long long PlatformFileSize(const std::string& path);
 // files with this extension (lower-case, e.g. ".exe") in dir and its sub-folders up to `depth` levels
 std::vector<std::string> PlatformListFiles(const std::string& dir, const char* ext, int depth);
-bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string& err);  // starts in the exe's own folder
+bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string& err, bool track = true);  // starts in the exe's own folder; track = watch it as the game
+bool PlatformPidAlive(unsigned long pid);
+bool PlatformKillProcess(unsigned long pid);
 std::string PlatformProcessPath(unsigned long pid);
 bool PlatformLaunchExited(unsigned long pid, unsigned long& exitCode);  // only for games started with PlatformLaunch
 void PlatformLog(const std::string& line);

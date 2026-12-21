@@ -45,7 +45,15 @@ bool PlatformPickFolder(std::string&) { return false; }
 bool PlatformFileExists(const std::string&) { return true; }
 long long PlatformFileSize(const std::string& p) { return p.find("Game") != std::string::npos ? 48000000 : 650000; }
 std::vector<std::string> PlatformListFiles(const std::string&, const char*, int) { return {}; }
-bool PlatformLaunch(const std::string&, unsigned long& pid, std::string&) { pid = 4120; return true; }
+static unsigned long g_fakeTrainerPid = 0;  // a pretend trainer process "T.exe"
+static bool g_fakeOldGameAlive = true;
+bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string&, bool) {
+    if (exe.find("T.exe") != std::string::npos) { g_fakeTrainerPid = g_fakeTrainerPid ? g_fakeTrainerPid + 1 : 7000; pid = g_fakeTrainerPid; return true; }
+    pid = 4120; return true;
+}
+bool PlatformPidAlive(unsigned long pid) { return pid == 4120 ? g_fakeOldGameAlive : pid != 0; }
+static int g_killed = 0;
+bool PlatformKillProcess(unsigned long pid) { if (pid == g_fakeTrainerPid) g_fakeTrainerPid = 0; g_killed++; return true; }
 std::string PlatformProcessPath(unsigned long) { return ""; }
 unsigned long long PlatformExeIcon(const std::string&) { return 0; }
 bool PlatformLaunchExited(unsigned long, unsigned long&) { return false; }
@@ -115,7 +123,7 @@ static void SeedMemory() {
 std::vector<ProcessInfo> ListProcesses() {
     return {{4120, "TestGame.exe"}, {3988, "explorer.exe"}, {3500, "Steam.exe"}, {2876, "wine"}, {2004, "HollowGame-Win64-Shipping.exe"}, {1904, "conhost.exe"}};
 }
-unsigned long FindProcessByName(const std::string& exe) { return exe == "TestGame.exe" ? 4120 : 0; }
+unsigned long FindProcessByName(const std::string& exe) { return exe == "TestGame.exe" ? 4120 : exe == "T.exe" ? g_fakeTrainerPid : 0; }
 bool Process::Attach(unsigned long pid, std::string&) { handle_ = (void*)1; pid_ = pid; exe_ = "TestGame.exe"; is64_ = true; return true; }
 void Process::Detach() { handle_ = nullptr; }
 bool Process::Alive() const { return handle_ != nullptr; }
@@ -423,6 +431,29 @@ int main(int argc, char** argv) {
     app.OpenKeyPicker(-1000);
     click(280, 684);  // "no screen key"
     expect(app.TriggerOf(0) == 0 && app.trainer.keys[0].trigger == -1, "screen key can be removed");
+    {   // trainer guard: presses wait until the trainer had time to find the game, never twice for one trainer
+        auto advance = [&](double sec) { for (double t = 0; t < sec; t += 0.1) { g_time += 0.1; app.Tick(); } };
+        app.trainer.path = "D:\\T.exe";
+        app.trainer.autoStart = true; app.trainer.autoSeq = true;
+        app.TrainerTemplate(0);
+        app.trainer.keys[1].autoPress = true;
+        app.trainer.keys[1].name = "صحة لا نهائية";
+        app.TrainerTemplate(2);  // another layout keeps the name and the auto mark
+        expect(app.trainer.keys[1].vk == 0x61 && app.trainer.keys[1].autoPress && app.trainer.keys[1].name == "صحة لا نهائية", "layout change keeps names and auto marks");
+        g_fakeTrainerPid = 0; app.trainerPid = 0; app.trainerCheckAt = 0;
+        app.StartTrainer();
+        app.StartTrainerSequence(1.0);
+        g_sentCount = 0;
+        advance(3.0);
+        expect(app.trainerPid == 7000 && g_sentCount == 0, "no press in the first seconds after the trainer starts");
+        advance(6.0);
+        expect(g_sentCount == 1 && g_sentVk == 0x61 && app.seq == App::Seq::Done && app.seqTrainerPid == 7000, "auto key pressed once the trainer is ready");
+        app.launchTime = -1000; app.seqPid = 0;
+        std::string e; app.AttachPid(4120, e);
+        expect(app.seq == App::Seq::Done, "reattaching does not press the auto keys again for the same trainer");
+        g_fakeTrainerPid = 0; app.trainerCheckAt = 0; advance(1.2);
+        app.trainer = Trainer(); app.trainerPid = 0; app.seq = App::Seq::Idle; app.seqTrainerPid = 0;
+    }
     // the auto presses switch
     app.trainer.autoSeq = false;
     app.seq = App::Seq::Idle;

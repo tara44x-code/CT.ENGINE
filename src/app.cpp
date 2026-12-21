@@ -110,7 +110,7 @@ bool App::AttachPid(unsigned long pid, std::string& err) {
     }
     ResolveAll();
     LoadTrainerForGame();
-    if (!trainer.path.empty() && trainer.autoSeq && seqPid != proc.Pid() && (seq == Seq::Idle || seq == Seq::Done || seq == Seq::Stopped) && PlatformTime() - launchTime > 90.0) {
+    if (!trainer.path.empty() && trainer.autoSeq && seqPid != proc.Pid() && (seqTrainerPid == 0 || seqTrainerPid != trainerPid) && (seq == Seq::Idle || seq == Seq::Done || seq == Seq::Stopped) && PlatformTime() - launchTime > 90.0) {
         StartTrainerSequence(settings.trainerDelay);  // game started outside CT.ENGINE: count from now
         seqPid = proc.Pid();
     }
@@ -157,6 +157,7 @@ void App::Tick() {
             trainerRunningCached = run;
             PlatformLog(run ? "trainer is running" : "trainer is not running");
         }
+        TickTrainerGuard(now);
         RebuildTriggers();
     }
     for (int ti; PlatformTakeTrigger(ti);) PressTrainerKeyFrom((size_t)ti, "screen");
@@ -491,7 +492,10 @@ bool App::LaunchGame(const std::string& exePath, std::string& err) {
     }
     LibraryTouch(exePath, tableLoaded ? table.path : std::string());
     LoadTrainerForGame();
-    if (!trainer.path.empty() && trainer.autoStart) trainerStartAt = PlatformTime() + 3.0;  // a moment after the game
+    // the trainer comes up shortly before the auto presses, when the game has loaded (attached to the real
+    // game process, not a launcher or a first instance that restarts itself)
+    if (!trainer.path.empty() && trainer.autoStart)
+        trainerStartAt = PlatformTime() + (trainer.autoSeq ? std::max(3.0, settings.trainerDelay - 12.0) : 3.0);
     if (!trainer.path.empty() && trainer.autoSeq) { StartTrainerSequence(settings.trainerDelay); seqPid = proc.Pid(); }
     GoTo(Screen::Cheats);
     std::string name = BaseName(exePath);
@@ -886,7 +890,7 @@ void App::StartTrainer() {
     if (TrainerRunning()) return;
     unsigned long pid = 0;
     std::string err;
-    if (PlatformLaunch(trainer.path, pid, err)) {
+    if (PlatformLaunch(trainer.path, pid, err, false)) {
         Toast(std::string(settings.arabic ? "تم تشغيل التراينر: " : "Trainer started: ") + BaseName(trainer.path));
     } else {
         Toast(err);
@@ -981,6 +985,7 @@ void App::SortNum0First() {
 
 void App::TrainerTemplate(int kind) {
     bool ar = settings.arabic;
+    std::vector<TrainerKey> old = trainer.keys;  // a layout keeps your names, auto marks and screen keys
     trainer.keys.clear();
     const int kNum0 = 0x60, kF1 = 0x70, kDecimal = 0x6E, kAdd = 0x6B, kSubtract = 0x6D, kHome = 0x24;
     auto add = [&](int vk, int mods) {
@@ -1005,8 +1010,24 @@ void App::TrainerTemplate(int kind) {
     } else {
         for (int i = 0; i < 12; i++) add(kF1 + i, 0);
     }
+    int kept = 0;
+    for (TrainerKey& k : trainer.keys)
+        for (const TrainerKey& o : old)
+            if (o.vk == k.vk && o.mods == k.mods) {
+                bool named = !(o.name.rfind(ar ? "تفعيل " : "Cheat ", 0) == 0 && o.name.find_first_not_of("0123456789", ar ? strlen("تفعيل ") : 6) == std::string::npos);
+                if (named) k.name = o.name;
+                k.autoPress = o.autoPress;
+                k.trigger = o.trigger;
+                kept += named || o.autoPress ? 1 : 0;
+                break;
+            }
     SaveTrainer();
     RebuildTriggers();
+    if (!old.empty()) {
+        char b[160];
+        snprintf(b, sizeof(b), ar ? "ترتّبت الأزرار، وبقت أسماءك وتلقائياتك (%d)" : "Keys rearranged; your names and auto marks stay (%d)", kept);
+        Toast(b);
+    }
 }
 
 void App::OpenKeyPicker(int target) {
@@ -1081,11 +1102,12 @@ void App::TickTrainerSequence(double now) {
         seqNextAt = now + 2.0;
         return;
     }
-    if (seqWaitingTrainer) {  // it just came up: give it a moment to find the game
-        seqWaitingTrainer = false;
-        seqNextAt = now + 3.0;
-        return;
-    }
+    seqWaitingTrainer = false;
+    // ready means: the trainer has had 6 s to find the game, and the game process has not changed for 8 s
+    if (!trainerPid) { seqNextAt = now + 0.5; return; }  // the guard has not seen it yet (checks once a second)
+    if (now - trainerSince < 6.0) { seqNextAt = trainerSince + 6.0; return; }
+    if (proc.Attached() && now - gamePidSince < 8.0) { seqNextAt = gamePidSince + 8.0; return; }
+    if (seqDone == 0) seqTrainerPid = trainerPid;  // this trainer instance gets the auto presses once
     if (seqKeys.empty()) { seq = Seq::Done; return; }
     size_t i = seqKeys.front();
     seqKeys.erase(seqKeys.begin());
@@ -1124,6 +1146,7 @@ std::string App::TrainerSequenceStatus() {
             return b;
         case Seq::Pressing:
             if (seqWaitingTrainer) return ar ? "ينتظر التراينر يشتغل" : "Waiting for the trainer";
+            if (seqDone == 0) return ar ? "يجهّز: ينتظر التراينر يلگه اللعبة" : "Getting ready: the trainer is finding the game";
             snprintf(b, sizeof(b), ar ? "تفعّل %zu من %zu" : "%zu of %zu on", seqDone, seqTotal);
             return b;
         case Seq::Done:
@@ -1179,5 +1202,65 @@ std::string App::UpdateStatus() {
             return std::string(ar ? "جاهز للتثبيت " : "Ready to install ") + updater.Latest();
         case Updater::DownloadFailed: return std::string(ar ? "فشل التحميل: " : "Download failed: ") + updater.Error();
         default: return std::string(ar ? "الإصدار " : "Version ") + CT_VERSION;
+    }
+}
+
+// ---- trainer guard -------------------------------------------------------------------------------
+void App::TrainerEvent(const std::string& line) {
+    char b[48];
+    snprintf(b, sizeof(b), "%.1fs  event   ", PlatformTime());
+    pressLog.push_back(b + line);
+    if (pressLog.size() > 40) pressLog.erase(pressLog.begin());
+    PlatformLog("trainer guard: " + line);
+}
+
+// A trainer finds the game once. If the game then replaces its process (a launcher, a restart, a second
+// instance), the trainer keeps writing into the old one: its sounds play and nothing happens in the game.
+void App::TickTrainerGuard(double now) {
+    char b[200];
+    unsigned long gp = proc.Attached() ? proc.Pid() : 0;
+    if (gp && gp != lastGamePid) {
+        snprintf(b, sizeof(b), "game process %lu -> %lu (%s)", lastGamePid, gp, proc.Exe().c_str());
+        if (lastGamePid) TrainerEvent(b);
+        lastGamePid = gp;
+        gamePidSince = now;
+    }
+    unsigned long tp = trainer.path.empty() ? 0 : FindProcessByName(BaseName(trainer.path));
+    if (tp != trainerPid) {
+        if (tp) {
+            trainerSince = now;
+            trainerGamePid = gp;  // a trainer started before the game binds to the first game process
+            staleWarned = false;
+            snprintf(b, sizeof(b), "trainer up, pid %lu, game pid %lu", tp, gp);
+        } else {
+            snprintf(b, sizeof(b), "trainer closed (pid %lu)", trainerPid);
+        }
+        TrainerEvent(b);
+        trainerPid = tp;
+    }
+    if (tp && gp && !trainerGamePid) trainerGamePid = gp;
+    // stale: the trainer belongs to a game process that is gone, while the game runs on in a new one
+    if (!tp || !gp || !trainerGamePid || trainerGamePid == gp || PlatformPidAlive(trainerGamePid)) return;
+    bool ar = settings.arabic;
+    if (trainer.autoStart) {
+        snprintf(b, sizeof(b), "game restarted (%lu -> %lu): restarting the trainer %lu", trainerGamePid, gp, tp);
+        TrainerEvent(b);
+        bool pressed = seqTrainerPid == tp;
+        PlatformKillProcess(tp);
+        trainerPid = 0;
+        trainerGamePid = 0;
+        trainerStartAt = now + 2.0;
+        // the new trainer starts with every cheat off: give it the auto presses again
+        if (trainer.autoSeq && (pressed || seq == Seq::Done || seq == Seq::Pressing) && seq != Seq::Waiting) {
+            StartTrainerSequence(12.0);
+            seqPid = gp;
+        }
+        Toast(ar ? "اللعبة غيّرت نفسها، أعدت تشغيل التراينر حتى يرتبط بيها" : "The game restarted itself; the trainer was restarted to follow it");
+        toastUntil = now + 6;
+    } else if (!staleWarned) {
+        staleWarned = true;
+        TrainerEvent("trainer is tied to a closed game process (auto start off: not restarted)");
+        Toast(ar ? "التراينر مربوط بنسخة اللعبة القديمة. سدّه وشغّله من جديد" : "The trainer is tied to the old game process. Close it and start it again");
+        toastUntil = now + 8;
     }
 }

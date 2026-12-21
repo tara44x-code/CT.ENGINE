@@ -262,7 +262,7 @@ std::vector<std::string> PlatformListFiles(const std::string& dir, const char* e
     return out;
 }
 
-bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string& err) {
+bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string& err, bool track) {
     std::wstring w = ToWide(exe);
     std::wstring dir = w.substr(0, w.find_last_of(L"\\/"));
     std::wstring cmd = L"\"" + w + L"\"";
@@ -278,6 +278,11 @@ bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string& err
     }
     pid = pi.dwProcessId;
     CloseHandle(pi.hThread);
+    if (!track) {  // the trainer: not the game whose exit code we watch
+        CloseHandle(pi.hProcess);
+        Log("started %s pid %lu", exe.c_str(), pid);
+        return true;
+    }
     if (g_launchProc) CloseHandle(g_launchProc);
     g_launchProc = pi.hProcess;  // kept to read the exit code if the game closes itself
     g_launchPid = pid;
@@ -297,6 +302,26 @@ std::string PlatformProcessPath(unsigned long pid) {
 }
 
 void PlatformSleep(int ms) { Sleep((DWORD)ms); }
+
+bool PlatformPidAlive(unsigned long pid) {
+    if (!pid) return false;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return false;
+    DWORD c = 0;
+    bool alive = GetExitCodeProcess(h, &c) && c == STILL_ACTIVE;
+    CloseHandle(h);
+    return alive;
+}
+
+bool PlatformKillProcess(unsigned long pid) {
+    HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
+    if (!h) return false;
+    bool ok = TerminateProcess(h, 0) != 0;
+    WaitForSingleObject(h, 3000);
+    CloseHandle(h);
+    Log("closed pid %lu: %d", pid, ok ? 1 : 0);
+    return ok;
+}
 
 bool PlatformLaunchExited(unsigned long pid, unsigned long& exitCode) {
     if (!g_launchProc || pid != g_launchPid) return false;
