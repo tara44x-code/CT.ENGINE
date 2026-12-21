@@ -162,17 +162,31 @@ static std::string Sha256File(const std::wstring& path) {
     return hex;
 }
 
+// Reads VS_FIXEDFILEINFO straight from the file bytes. GetFileVersionInfo goes through the loader,
+// which answers with the running program's own resources when asked about its (renamed) path.
 std::string Updater::FileVersion(const std::wstring& path) {
-    DWORD dummy = 0, n = GetFileVersionInfoSizeW(path.c_str(), &dummy);
-    if (!n) return "";
-    std::vector<char> data(n);
-    if (!GetFileVersionInfoW(path.c_str(), 0, n, data.data())) return "";
-    VS_FIXEDFILEINFO* fi = nullptr;
-    UINT len = 0;
-    if (!VerQueryValueW(data.data(), L"\\", (void**)&fi, &len) || !fi) return "";
-    char b[48];
-    snprintf(b, sizeof(b), "%u.%u.%u", HIWORD(fi->dwFileVersionMS), LOWORD(fi->dwFileVersionMS), HIWORD(fi->dwFileVersionLS));
-    return b;
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return "";
+    std::vector<unsigned char> data;
+    LARGE_INTEGER sz = {};
+    if (GetFileSizeEx(f, &sz) && sz.QuadPart > 64 && sz.QuadPart < (64ll << 20)) {
+        data.resize((size_t)sz.QuadPart);
+        DWORD rd = 0;
+        if (!ReadFile(f, data.data(), (DWORD)data.size(), &rd, nullptr)) data.clear();
+        data.resize(rd);
+    }
+    CloseHandle(f);
+    // the resource sits near the end of the file: search backwards for the signature 0xFEEF04BD
+    for (size_t i = data.size() >= 16 ? data.size() - 16 : 0; i-- > 0;) {
+        if (data[i] == 0xBD && data[i + 1] == 0x04 && data[i + 2] == 0xEF && data[i + 3] == 0xFE) {
+            auto u32 = [&](size_t o) { return (unsigned)data[o] | (unsigned)data[o + 1] << 8 | (unsigned)data[o + 2] << 16 | (unsigned)data[o + 3] << 24; };
+            unsigned ms = u32(i + 8), ls = u32(i + 12);  // after dwSignature, dwStrucVersion
+            char b[48];
+            snprintf(b, sizeof(b), "%u.%u.%u", ms >> 16, ms & 0xFFFF, ls >> 16);
+            return b;
+        }
+    }
+    return "";
 }
 
 static std::wstring ExePath() {
