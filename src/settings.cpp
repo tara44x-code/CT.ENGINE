@@ -6,7 +6,52 @@
 #include <cstdio>
 #include <cstdlib>
 
-static std::wstring IniPath() { return ExeDir() + L"\\CT.ENGINE.ini"; }
+// The INI must be UTF-16 (with a BOM): without it Windows' profile functions store text in the ANSI code page,
+// and Arabic names, folders and cheat names come back as "????". An older ANSI file is converted once.
+void MakeIniUnicode(const std::wstring& path) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    std::string old;
+    if (f != INVALID_HANDLE_VALUE) {
+        LARGE_INTEGER sz = {};
+        if (GetFileSizeEx(f, &sz) && sz.QuadPart > 0 && sz.QuadPart < (16 << 20)) {
+            old.resize((size_t)sz.QuadPart);
+            DWORD rd = 0;
+            if (!ReadFile(f, &old[0], (DWORD)old.size(), &rd, nullptr)) rd = 0;
+            old.resize(rd);
+        }
+        CloseHandle(f);
+        if (old.size() >= 2 && (unsigned char)old[0] == 0xFF && (unsigned char)old[1] == 0xFE) return;  // already Unicode
+    }
+    std::wstring text;
+    if (old.size() >= 3 && (unsigned char)old[0] == 0xEF && (unsigned char)old[1] == 0xBB && (unsigned char)old[2] == 0xBF) {
+        text = ToWide(old.substr(3));  // UTF-8 (some Wine setups)
+    } else if (!old.empty()) {
+        // UTF-8 without a BOM if it decodes as such, otherwise the ANSI code page it was written in
+        int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, old.data(), (int)old.size(), nullptr, 0);
+        UINT cp = n > 0 ? CP_UTF8 : CP_ACP;
+        n = MultiByteToWideChar(cp, 0, old.data(), (int)old.size(), nullptr, 0);
+        text.resize((size_t)n);
+        MultiByteToWideChar(cp, 0, old.data(), (int)old.size(), &text[0], n);
+    }
+    std::wstring tmp = path + L".tmp";
+    HANDLE w = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (w == INVALID_HANDLE_VALUE) return;
+    DWORD wr = 0;
+    const unsigned char bom[2] = {0xFF, 0xFE};
+    bool ok = WriteFile(w, bom, 2, &wr, nullptr) && (text.empty() || WriteFile(w, text.data(), (DWORD)(text.size() * sizeof(wchar_t)), &wr, nullptr));
+    CloseHandle(w);
+    if (ok) MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+    else DeleteFileW(tmp.c_str());
+}
+
+static std::wstring IniPath() {
+    static std::wstring path;
+    if (path.empty()) {
+        path = ExeDir() + L"\\\\CT.ENGINE.ini";
+        MakeIniUnicode(path);
+    }
+    return path;
+}
 
 static int GetInt(const wchar_t* key, int def) {
     return (int)GetPrivateProfileIntW(L"settings", key, def, IniPath().c_str());
@@ -157,6 +202,8 @@ bool Settings::LoadTrainer(const std::string& game, Trainer& t) const {
     for (int i = 0; i < n && i < 64; i++) {
         TrainerKey k;
         k.name = GetStr(sec.c_str(), (L"name" + std::to_wstring(i)).c_str());
+        if (k.name.find_first_not_of("? ") == std::string::npos)  // lost to an old ANSI settings file ("????")
+            k.name = std::string(arabic ? "تفعيل " : "Cheat ") + std::to_string(i + 1);
         int a = 0, m = 0, v = 0, tr = 0;
         sscanf(GetStr(sec.c_str(), (L"key" + std::to_wstring(i)).c_str()).c_str(), "%d:%d:%d:%d", &m, &v, &a, &tr);
         k.trigger = tr;

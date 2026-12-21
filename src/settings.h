@@ -73,3 +73,4 @@ struct Settings {
 
 void ApplyStartWithWindows(bool on);
 bool RunningUnderWine();  // Winlator, GameHub and other Wine-based launchers
+void MakeIniUnicode(const std::wstring& path);  // the settings file as UTF-16, converting an old one

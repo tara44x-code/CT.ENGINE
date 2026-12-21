@@ -151,6 +151,36 @@ int RunSelfTest(App& a, const std::wstring& ctPath, const std::string& exeName, 
     bool wrote = PlatformReadFile(DirName(ToUtf8(ExeDir() + L"\\x")) + "\\CT error.txt", rep);
     Expect(wrote && rep.find("[findings]") != std::string::npos && rep.find("[ct table]") != std::string::npos && rep.find("[running programs]") != std::string::npos,
            "CT error report written with findings, table and programs");
+    {   // Arabic in the settings file: names, folders and cheat names must come back as written
+        std::wstring ini = ExeDir() + L"\\CT.ENGINE.ini";
+        unsigned char head[2] = {0, 0};
+        if (FILE* f = _wfopen(ini.c_str(), L"rb")) { fread(head, 1, 2, f); fclose(f); }
+        Expect(head[0] == 0xFF && head[1] == 0xFE, "settings file is Unicode (UTF-16 BOM)");
+        Trainer t;
+        t.path = "D:\\ألعاب\\مدرب.exe";
+        TrainerKey k;
+        k.vk = 0x61;
+        k.name = "صحة لا نهائية";
+        t.keys.push_back(k);
+        a.settings.SaveTrainer("arabic-test.exe", t);
+        Trainer back;
+        bool ok = a.settings.LoadTrainer("arabic-test.exe", back);
+        Log("  saved and read back: %s | %s", back.path.c_str(), back.keys.empty() ? "-" : back.keys[0].name.c_str());
+        Expect(ok && back.path == t.path && back.keys.size() == 1 && back.keys[0].name == "صحة لا نهائية", "Arabic trainer name and folder are kept in the settings file");
+        // an old settings file (ANSI, or UTF-8 from some Wine setups) is converted once, nothing lost
+        std::wstring old = ExeDir() + L"\\ini-convert-test.ini";
+        if (FILE* f = _wfopen(old.c_str(), L"wb")) { fputs("[settings]\r\ntheme=3\r\n[x]\r\nname=\xD8\xB5\xD8\xAD\xD8\xA9\r\n", f); fclose(f); }  // name = UTF-8 "صحة"
+        MakeIniUnicode(old);
+        wchar_t v1[64] = {0}, v2[64] = {0};
+        GetPrivateProfileStringW(L"settings", L"theme", L"", v1, 64, old.c_str());
+        GetPrivateProfileStringW(L"x", L"name", L"", v2, 64, old.c_str());
+        Expect(std::wstring(v1) == L"3" && ToUtf8(v2) == "صحة", "an old UTF-8 settings file is converted and keeps its values");
+        WritePrivateProfileStringW(L"x", L"more", L"تجربة", old.c_str());
+        wchar_t v3[64] = {0};
+        GetPrivateProfileStringW(L"x", L"more", L"", v3, 64, old.c_str());
+        Expect(ToUtf8(v3) == "تجربة", "new Arabic values are written and read back after the conversion");
+        DeleteFileW(old.c_str());
+    }
     Log("%s: %d failure(s)", g_fails ? "FAILED" : "ALL PASSED", g_fails);
     fclose(g_log);
     return g_fails ? 1 : 0;
