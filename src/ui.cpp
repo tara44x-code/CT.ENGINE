@@ -539,7 +539,18 @@ void DrawTrainerKeys(ImDrawList* dl, float cw, bool rtl) {
         if (A->TrainerRunning()) A->Toast(A->settings.arabic ? "ينطبق من التشغيل الجاي للتراينر" : "Applies the next time the trainer starts");
     }
     ImGui::SetCursorScreenPos(fp);
-    ImGui::Dummy(ImVec2(cw, Sc(336)));
+    float extra = 0;
+    if (A->lastLaunchNeededAdmin && !RunningUnderWine() && !PlatformIsElevated()) {  // the trainer wants administrator rights
+        TextStart(dl, fl, 0, ay + Sc(250), A->fontRegular, 11.5f, 0xFFC857, A->Tr("التراينر يحتاج صلاحيات المسؤول", "The trainer needs administrator rights"));
+        if (Button("##elevate", ImVec2(fl.l, ay + Sc(272)), ImVec2(fl.Width(), Sc(38)), A->Tr("أعد تشغيل CT.ENGINE كمسؤول", "Restart CT.ENGINE as administrator"), 0)) {
+            A->SaveTrainer();
+            A->settings.Save();
+            if (PlatformRelaunchElevated()) A->wantExit = true;
+            else A->Toast(A->settings.arabic ? "ما انطت الصلاحيات" : "Not allowed");
+        }
+        extra = 84;
+    }
+    ImGui::Dummy(ImVec2(cw, Sc(336 + extra)));
 }
 
 void DrawCheatList(float W, float y, float h) {

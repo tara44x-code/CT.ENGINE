@@ -298,10 +298,37 @@ bool PlatformLaunch(const std::string& exe, unsigned long& pid, std::string& err
     if (!CreateProcessW(w.c_str(), &cmd[0], nullptr, nullptr, FALSE, noSound ? CREATE_UNICODE_ENVIRONMENT : 0, noSound ? (void*)env.data() : nullptr,
                         dir.empty() ? nullptr : dir.c_str(), &si, &pi)) {
         DWORD e = GetLastError();
-        char b[96];
-        snprintf(b, sizeof(b), g_app.settings.arabic ? "تعذر تشغيل اللعبة (خطأ %lu)" : "Cannot start the game (error %lu)", e);
-        err = b;
         Log("CreateProcess %s failed: %lu", exe.c_str(), e);
+        bool ar = g_app.settings.arabic;
+        if (e == ERROR_ELEVATION_REQUIRED) {
+            // 740: the program asks to run as administrator (most FLiNG trainers). CreateProcess cannot do that;
+            // the shell can, with Windows' own "allow?" prompt.
+            SHELLEXECUTEINFOW se = {sizeof(se)};
+            se.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+            se.lpVerb = L"runas";
+            se.lpFile = w.c_str();
+            se.lpDirectory = dir.empty() ? nullptr : dir.c_str();
+            se.nShow = SW_SHOWNORMAL;
+            if (ShellExecuteExW(&se) && se.hProcess) {
+                pid = GetProcessId(se.hProcess);
+                g_app.lastLaunchNeededAdmin = true;
+                Log("started %s as administrator, pid %lu", exe.c_str(), pid);
+                if (!track) { CloseHandle(se.hProcess); return true; }
+                if (g_launchProc) CloseHandle(g_launchProc);
+                g_launchProc = se.hProcess;
+                g_launchPid = pid;
+                return true;
+            }
+            DWORD e2 = GetLastError();
+            Log("run as administrator %s failed: %lu", exe.c_str(), e2);
+            g_app.lastLaunchNeededAdmin = true;
+            err = e2 == ERROR_CANCELLED ? (ar ? "يحتاج صلاحيات المسؤول، وانرفضت نافذة السماح" : "Needs administrator rights, and the prompt was declined")
+                                        : (ar ? "يحتاج صلاحيات المسؤول. شغّل CT.ENGINE كمسؤول" : "Needs administrator rights. Run CT.ENGINE as administrator");
+            return false;
+        }
+        char b[96];
+        snprintf(b, sizeof(b), ar ? "تعذر تشغيل اللعبة (خطأ %lu)" : "Cannot start the game (error %lu)", e);
+        err = b;
         return false;
     }
     pid = pi.dwProcessId;
@@ -443,6 +470,31 @@ void PlatformTranslatorStats(int& seen, int& translated, int& lastVk, bool& inst
     translated = g_trigDone;
     lastVk = g_trigLast;
     installed = g_hookInstalled;
+}
+
+bool PlatformIsElevated() {
+    HANDLE tok = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return false;
+    TOKEN_ELEVATION el = {};
+    DWORD n = 0;
+    bool yes = GetTokenInformation(tok, TokenElevation, &el, sizeof(el), &n) && el.TokenIsElevated;
+    CloseHandle(tok);
+    return yes;
+}
+
+// starts this program again as administrator (Windows asks "allow?"); the caller closes this copy on success
+bool PlatformRelaunchElevated() {
+    wchar_t me[MAX_PATH * 2];
+    GetModuleFileNameW(nullptr, me, MAX_PATH * 2);
+    SHELLEXECUTEINFOW se = {sizeof(se)};
+    se.fMask = SEE_MASK_NOASYNC;
+    se.lpVerb = L"runas";
+    se.lpFile = me;
+    se.lpParameters = L"--elevated";
+    se.nShow = SW_SHOWNORMAL;
+    bool ok = ShellExecuteExW(&se) != 0;
+    Log("relaunch as administrator: %s (%lu)", ok ? "started" : "not started", ok ? 0 : GetLastError());
+    return ok;
 }
 
 std::string PlatformEmulatorInfo() {
@@ -1298,7 +1350,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     }
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    bool justUpdated = has(L"--updated") || has(L"--rolledback");
+    bool justUpdated = has(L"--updated") || has(L"--rolledback") || has(L"--elevated");  // the previous copy is closing
     if (!selftest && !g_shotMode && arg(1) != L"--selftest-launch" && arg(1) != L"--selftest-update" && arg(1) != L"--selftest-touch") {
         HANDLE mtx = CreateMutexW(nullptr, TRUE, L"CT.ENGINE.single.instance");
         for (int i = 0; justUpdated && mtx && GetLastError() == ERROR_ALREADY_EXISTS && i < 40; i++) {  // the previous version is closing
@@ -1417,6 +1469,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
         g_app.toastUntil = PlatformTime() + 6;
         Log("started after an update from %s", from.c_str());
     }
+    if (has(L"--elevated"))
+        g_app.Toast(PlatformIsElevated() ? (g_app.settings.arabic ? "البرنامج شغال كمسؤول" : "Running as administrator")
+                                         : (g_app.settings.arabic ? "ما انطت صلاحيات المسؤول" : "Administrator rights were not given"));
     if (has(L"--rolledback")) g_app.Toast(std::string(g_app.settings.arabic ? "رجعت للإصدار " : "Back to version ") + CT_VERSION);
     Log("ready");
 

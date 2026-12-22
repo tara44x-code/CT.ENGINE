@@ -138,6 +138,7 @@ struct App {
     double trainerSince = 0, gamePidSince = 0;
     bool staleWarned = false;
     int trainerQuickExits = 0;
+    bool lastLaunchNeededAdmin = false;  // Windows answered 740: the trainer or game wants administrator rights
     unsigned long trainerOwnPid = 0;  // the trainer CT.ENGINE started itself
     bool trainerOwnMuted = false;  // the trainer closed within seconds of starting
     void TickTrainerGuard(double now);
@@ -272,4 +273,6 @@ void PlatformSetTriggers(const int* map256, bool enabled);  // map[vk] = trainer
 bool PlatformTakeTrigger(int& index);                       // next on-screen press to handle
 void PlatformTranslatorStats(int& seen, int& translated, int& lastVk, bool& installed);
 std::string PlatformForegroundTitle();
-std::string PlatformEmulatorInfo();  // BOX64_*, BOX86_*, WINE* settings visible to the program (Winlator)
+std::string PlatformEmulatorInfo();
+bool PlatformIsElevated();        // Windows: running as administrator
+bool PlatformRelaunchElevated();  // start again as administrator (the caller then closes this copy)  // BOX64_*, BOX86_*, WINE* settings visible to the program (Winlator)

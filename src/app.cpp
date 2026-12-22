@@ -737,7 +737,10 @@ std::vector<std::string> App::Diagnose() {
                            : "The trainer is not running now, so keys go to the game, not to the trainer. Start it with the trainer button");
         if (notRunning)
             f.push_back(ar ? "قسم من الضغطات صارت والتراينر مسدود. هذني ما توصل له" : "Some presses happened while the trainer was closed; those never reached it");
-        if (trainer.screenKeys && inst && seen > 0 && tr == 0)
+        if (lastLaunchNeededAdmin && !TrainerRunning())
+            f.push_back(ar ? "التراينر يحتاج صلاحيات المسؤول (خطأ 740). وافق على نافذة ويندوز «هل تسمح» لمن تطلع، أو شغّل CT.ENGINE كمسؤول (كليك يمين ← تشغيل كمسؤول)"
+                           : "The trainer needs administrator rights (error 740). Allow Windows' prompt when it shows, or run CT.ENGINE as administrator (right click > Run as administrator)");
+        if (RunningUnderWine() && trainer.screenKeys && inst && seen > 0 && tr == 0)  // Winlator's screen buttons, not a real keyboard
             f.push_back(ar ? "أزرار الشاشة وصلت للبرنامج بس ولا وحدة منها مربوطة بزر تراينر. اربطها من اسم الزر" : "Screen keys reached CT.ENGINE but none is linked to a trainer key");
         if (codeChanges > 0 && !settings.codeRefresh)
             f.push_back(ar ? "التراينر غيّر كود اللعبة. إذا التفعيل ما يبين باللعبة، شغّل «إنعاش كود اللعبة» من قائمة التراينر (مهم بـ Winlator)"

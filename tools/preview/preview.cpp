@@ -71,6 +71,9 @@ void PlatformSetTriggers(const int* m, bool on) { for (int i = 0; i < 256; i++) 
 bool PlatformTakeTrigger(int& i) { if (g_trigQ.empty()) return false; i = g_trigQ.front(); g_trigQ.erase(g_trigQ.begin()); return true; }
 void PlatformTranslatorStats(int& seen, int& tr, int& last, bool& inst) { seen = tr = last = 0; inst = g_trigOn; }
 std::string PlatformForegroundTitle() { return "preview"; }
+static bool g_relaunched = false;
+bool PlatformIsElevated() { return false; }
+bool PlatformRelaunchElevated() { g_relaunched = true; return true; }
 std::string PlatformEmulatorInfo() { return "  BOX64_DYNAREC_BIGBLOCK=1\r\n"; }
 // code watch: the real tracker on a pretend 64 KB of game code, stepped by the preview clock (no thread);
 // tests change g_fakeCode to play the trainer
@@ -687,6 +690,17 @@ int main(int argc, char** argv) {
         if (app.keyOn.size() > 2) { app.keyOn[0] = true; app.keyOn[2] = true; }
         for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) if (strstr(w->Name, "##list")) w->Scroll.y = w->ScrollTarget.y = std::max(0.f, w->ScrollMax.y - 1530);
         frames(false, "12g-trainer-on");
+        app.lastLaunchNeededAdmin = true;
+        for (int k = 0; k < 2; k++) {  // the page grows by the button: scroll again after it has been laid out
+            for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+                if (strstr(w->Name, "##list")) w->Scroll.y = w->ScrollTarget.y = std::max(0.f, w->ScrollMax.y - 10);
+            frames(false, "12h-trainer-admin");
+        }
+        g_relaunched = false; app.wantExit = false;
+        click(195, 362);
+        expect(g_relaunched && app.wantExit, "\"restart as administrator\" relaunches CT.ENGINE elevated and closes this copy");
+        app.wantExit = false;
+        app.lastLaunchNeededAdmin = false;
         app.trainerPid = tp;
         app.keyOn.clear();
     }
