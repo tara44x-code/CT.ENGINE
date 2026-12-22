@@ -712,6 +712,9 @@ std::vector<std::string> App::Diagnose() {
                     : "The game closed by itself after CT.ENGINE started it (code %lu). Start it from GameHub/Winlator and pick it from running programs",
                  lastLaunchExit);
         f.push_back(b);
+        if (lastLaunchExit == 3)  // abort(): the game stopped itself on an error
+            f.push_back(ar ? "رمز 3 يعني اللعبة نفسها وقفت من خطأ. شغّلها من Winlator لوحدها بدون البرنامج والتراينر: إذا تطلع هم، السبب إعدادات Box64 (رجّعها Stability) أو ملفات اللعبة"
+                           : "Code 3 means the game stopped itself on an error. Start it from Winlator alone, without CT.ENGINE or the trainer: if it closes too, the cause is the Box64 preset (go back to Stability) or the game files");
     }
     if (!trainer.path.empty()) {
         int sent = 0, notRunning = 0;
@@ -1331,7 +1334,8 @@ void App::TickTrainerGuard(double now) {
 // press, so a press never waits for it). Everything heavy runs on the worker's thread.
 void App::TickCodeWatch(double now) {
     unsigned long gp = proc.Attached() ? proc.Pid() : 0;
-    bool want = gp && trainerPid && now - gamePidSince >= 5.0;
+    // only with the refresh on: switched off, CT.ENGINE does not read the game's code at all (less load under Wine)
+    bool want = gp && trainerPid && settings.codeRefresh && now - gamePidSince >= 5.0;
     if (want && codeGamePid != gp) {
         codeGamePid = gp;
         auto saved = settings.LoadCodeSites(proc.Exe());
@@ -1339,7 +1343,7 @@ void App::TickCodeWatch(double now) {
         for (auto& x : saved) { CodeSite c; c.rva = x.first; c.len = x.second; sites.push_back(c); }
         codeSitesKnown = (int)sites.size();
         codeWorker.SetGame(gp, sites);
-    } else if (!gp && codeGamePid) {
+    } else if ((!gp || !settings.codeRefresh) && codeGamePid) {
         codeGamePid = 0;
         codeWorker.SetGame(0, {});
     }

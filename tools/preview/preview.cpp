@@ -528,7 +528,9 @@ int main(int argc, char** argv) {
         app.PressTrainerKeyFrom(1, "button");
         g_fakeCode[0x5000] = 0x01;
         advance(9.0);
-        expect(g_touches == 2 && app.codeChanges == 3, "refresh switched off: found but not touched");
+        expect(g_touches == 2 && app.codeChanges == 2 && !app.codeWorker.Ready() && app.codeGamePid == 0,
+               "refresh switched off: CT.ENGINE stops reading the game code at all");
+        g_fakeCode[0x5000] = 0xCC;
         auto f = app.Diagnose();
         bool hint = false;
         for (auto& x : f) hint = hint || x.find("إنعاش") != std::string::npos || x.find("refresh") != std::string::npos;

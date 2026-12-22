@@ -1,4 +1,4 @@
-CT.ENGINE 1.12.1
+CT.ENGINE 1.12.2
 المطور: مهند سات لنك
 رابط المشروع: https://github.com/tara44x-code/CT.ENGINE
 
