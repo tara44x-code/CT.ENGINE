@@ -1,3 +1,7 @@
+## CT.ENGINE 1.13.1
+
+- الأندرويد: إذا اللعبة طاحت وإعدادات Box64 بيها قيم سريعة بس مو آمنة (مثل X87DOUBLE=0 أو SAFEFLAGS=1 أو CALLRET=1)، ملف CT error يذكرها بالاسم ويه القيمة الآمنة، ويگلك وين تغيّرها.
+
 ## CT.ENGINE 1.13.0
 
 ### لينكس: Steam/Proton، Steam Deck، Lutris، Heroic

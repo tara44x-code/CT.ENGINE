@@ -712,6 +712,27 @@ std::vector<std::string> App::Diagnose() {
                     : "The game closed by itself after CT.ENGINE started it (code %lu). Start it from GameHub/Winlator and pick it from running programs",
                  lastLaunchExit);
         f.push_back(b);
+        // Box64 settings that trade safety for speed: name the risky ones when a game crashed under them
+        if (RunningUnderBox64()) {
+            std::string em = PlatformEmulatorInfo(), risky;
+            auto val = [&](const char* name) -> std::string {
+                size_t p = em.find(std::string(name) + "=");
+                if (p == std::string::npos) return "";
+                p += strlen(name) + 1;
+                return em.substr(p, em.find_first_of("\r\n", p) - p);
+            };
+            struct Safe { const char* name; const char* safe; } safe[] = {
+                {"BOX64_DYNAREC_X87DOUBLE", "1"}, {"BOX64_DYNAREC_SAFEFLAGS", "2"}, {"BOX64_DYNAREC_CALLRET", "0"},
+                {"BOX64_DYNAREC_FASTROUND", "0"}, {"BOX64_DYNAREC_NATIVEFLAGS", "0"}};
+            for (auto& x : safe) {
+                std::string v = val(x.name);
+                if (!v.empty() && v != x.safe) risky += std::string(risky.empty() ? "" : ", ") + (x.name + 14) + "=" + v + " (" + x.safe + ")";
+            }
+            if (!risky.empty())
+                f.push_back((ar ? "إعدادات Box64 سريعة بس مو آمنة، ممكن تطيّح اللعبة: " : "Box64 settings that trade safety for speed and can crash games: ") + risky +
+                            (ar ? ". بين القوسين القيمة الآمنة. غيّرها من الحاوية واختصار CT.ENGINE (Box64 Preset)"
+                                : ". The safe value is in brackets. Change it in the container and in CT.ENGINE's shortcut (Box64 Preset)"));
+        }
         if (lastLaunchExit == 3)  // abort(): the game stopped itself on an error
             f.push_back(ar ? "رمز 3 يعني اللعبة نفسها وقفت من خطأ. شغّلها من Winlator لوحدها بدون البرنامج والتراينر: إذا تطلع هم، السبب إعدادات Box64 (رجّعها Stability) أو ملفات اللعبة"
                            : "Code 3 means the game stopped itself on an error. Start it from Winlator alone, without CT.ENGINE or the trainer: if it closes too, the cause is the Box64 preset (go back to Stability) or the game files");

@@ -74,7 +74,10 @@ std::string PlatformForegroundTitle() { return "preview"; }
 static bool g_relaunched = false;
 bool PlatformIsElevated() { return false; }
 bool PlatformRelaunchElevated() { g_relaunched = true; return true; }
-std::string PlatformEmulatorInfo() { return "  BOX64_DYNAREC_BIGBLOCK=1\r\n"; }
+static std::string g_fakeEmu = "  BOX64_DYNAREC_BIGBLOCK=1\r\n";
+static bool g_fakeBox64 = false;
+std::string PlatformEmulatorInfo() { return g_fakeEmu; }
+bool RunningUnderBox64() { return g_fakeBox64; }
 // code watch: the real tracker on a pretend 64 KB of game code, stepped by the preview clock (no thread);
 // tests change g_fakeCode to play the trainer
 static std::vector<uint8_t> g_fakeCode(65536, 0xCC);
@@ -576,6 +579,21 @@ int main(int argc, char** argv) {
                MutedDllOverrides("d3d9=n") == "d3d9=n;winealsa.drv,winepulse.drv,wineoss.drv,winecoreaudio.drv=", "existing overrides are kept");
         app.settings.trainerMute = false;
         app.trainer = Trainer(); app.trainerPid = 0; g_fakeTrainerPid = 0; app.trainerCheckAt = 0; advance(1.2);
+    }
+    {   // a game that crashed under risky Box64 settings: the report names them with the safe value
+        app.lastLaunchExited = true; app.lastLaunchExit = 3; g_fakeBox64 = true;
+        g_fakeEmu = "  BOX64_DYNAREC_FORWARD=512\r\n  BOX64_DYNAREC_NATIVEFLAGS=1\r\n  BOX64_DYNAREC_CALLRET=1\r\n  BOX64_DYNAREC_SAFEFLAGS=1\r\n"
+                    "  BOX64_DYNAREC_BIGBLOCK=3\r\n  BOX64_DYNAREC_FASTROUND=1\r\n  BOX64_DYNAREC_X87DOUBLE=0\r\n";
+        std::string all;
+        for (auto& x : app.Diagnose()) all += x + "\n";
+        expect(all.find("X87DOUBLE=0 (1)") != std::string::npos && all.find("SAFEFLAGS=1 (2)") != std::string::npos &&
+               all.find("CALLRET=1 (0)") != std::string::npos && all.find("NATIVEFLAGS=1 (0)") != std::string::npos && all.find("BIGBLOCK") == std::string::npos,
+               "a crash under risky Box64 settings names each one with its safe value");
+        g_fakeEmu = "  BOX64_DYNAREC_SAFEFLAGS=2\r\n  BOX64_DYNAREC_X87DOUBLE=1\r\n  BOX64_DYNAREC_CALLRET=0\r\n";
+        all.clear();
+        for (auto& x : app.Diagnose()) all += x + "\n";
+        expect(all.find("Box64 settings that trade") == std::string::npos && all.find("إعدادات Box64 سريعة") == std::string::npos, "safe Box64 settings: no warning");
+        app.lastLaunchExited = false; g_fakeBox64 = false; g_fakeEmu = "  BOX64_DYNAREC_BIGBLOCK=1\r\n";
     }
     // the auto presses switch
     app.trainer.autoSeq = false;
