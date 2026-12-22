@@ -572,11 +572,13 @@ void PlatformInputStats(int& msgPresses, int& pollPresses, int& pollTaps, int& m
     miniOpens = g_statMini;
 }
 
+// Where "CT error.txt" goes, in order: the program's own folder; only if that cannot be written (Program Files),
+// Documents on Windows or D: (Android Downloads) under Winlator. The first that works is used, nothing else.
 std::vector<std::string> PlatformReportDirs() {
     std::vector<std::string> dirs = {ToUtf8(ExeDir())};
-    if (RunningUnderWine() && GetFileAttributesW(L"D:\\") != INVALID_FILE_ATTRIBUTES) dirs.push_back("D:");  // Winlator: Android Downloads
-    wchar_t desk[MAX_PATH];
-    if (!RunningUnderWine() && SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0, desk))) dirs.push_back(ToUtf8(desk));
+    if (RunningUnderWine() && GetFileAttributesW(L"D:\\") != INVALID_FILE_ATTRIBUTES) dirs.push_back("D:");
+    wchar_t docs[MAX_PATH];
+    if (!RunningUnderWine() && SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PERSONAL, nullptr, 0, docs))) dirs.push_back(ToUtf8(docs));
     return dirs;
 }
 
@@ -1278,7 +1280,7 @@ std::string PlatformDiagnostics() {
     typedef const char*(__cdecl * WineVer)();
     HMODULE nt = GetModuleHandleW(L"ntdll.dll");
     WineVer wv = nt ? (WineVer)GetProcAddress(nt, "wine_get_version") : nullptr;
-    snprintf(b, sizeof(b), "os=%s%s\r\n", wv ? "Wine " : "Windows", wv ? wv() : "");
+    snprintf(b, sizeof(b), "os=%s%s%s\r\n", wv ? "Wine " : "Windows", wv ? wv() : "", !wv ? "" : RunningUnderBox64() ? " (Box64, Android)" : " (Linux PC)");
     r += b;
     BOOL wow = FALSE;
     IsWow64Process(GetCurrentProcess(), &wow);

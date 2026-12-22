@@ -882,9 +882,9 @@ void App::RunReport(bool show) {
     std::string text = "\xEF\xBB\xBF" + BuildReport();  // UTF-8 mark so phones and Notepad show Arabic
     reportFindings = Diagnose();
     reportPath.clear();
-    for (auto& dir : PlatformReportDirs()) {
+    for (auto& dir : PlatformReportDirs()) {  // the program's folder; the others only if it cannot be written
         std::string path = dir + "\\CT error.txt";
-        if (PlatformWriteFile(path, text)) reportPath += (reportPath.empty() ? "" : "\n") + path;
+        if (PlatformWriteFile(path, text)) { reportPath = path; break; }
     }
     if (!show) return;
     showReport = true;

@@ -151,6 +151,7 @@ int RunSelfTest(App& a, const std::wstring& ctPath, const std::string& exeName, 
     bool wrote = PlatformReadFile(DirName(ToUtf8(ExeDir() + L"\\x")) + "\\CT error.txt", rep);
     Expect(wrote && rep.find("[findings]") != std::string::npos && rep.find("[ct table]") != std::string::npos && rep.find("[running programs]") != std::string::npos,
            "CT error report written with findings, table and programs");
+    Expect(a.reportPath == ToUtf8(ExeDir() + L"\\CT error.txt"), "CT error is saved only in the program's folder (not the desktop)");
     {   // Arabic in the settings file: names, folders and cheat names must come back as written
         std::wstring ini = ExeDir() + L"\\CT.ENGINE.ini";
         unsigned char head[2] = {0, 0};

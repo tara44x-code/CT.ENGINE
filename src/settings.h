@@ -73,4 +73,5 @@ struct Settings {
 
 void ApplyStartWithWindows(bool on);
 bool RunningUnderWine();  // Winlator, GameHub and other Wine-based launchers
+bool RunningUnderBox64(); // Wine on Android (Box64): code refresh and trainer mute are on by default
 void MakeIniUnicode(const std::wstring& path);  // the settings file as UTF-16, converting an old one

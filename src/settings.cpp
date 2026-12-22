@@ -76,9 +76,9 @@ void Settings::Load() {
     if (bubbleOpacity < 30 || bubbleOpacity > 100) bubbleOpacity = 100;
     autoUpdate = GetInt(L"auto_update", 1) != 0;
     autoInstall = GetInt(L"auto_install", 0) != 0;
-    codeRefresh = GetInt(L"code_refresh", RunningUnderWine() ? 1 : 0) != 0;
+    codeRefresh = GetInt(L"code_refresh", RunningUnderBox64() ? 1 : 0) != 0;
     autoReport = GetInt(L"auto_report", 1) != 0;
-    trainerMute = GetInt(L"trainer_mute", RunningUnderWine() ? 1 : 0) != 0;
+    trainerMute = GetInt(L"trainer_mute", RunningUnderBox64() ? 1 : 0) != 0;
     startWithWindows = GetInt(L"start_with_windows", 0) != 0;
     notify = GetInt(L"notify", 1) != 0;
     panelTopmost = GetInt(L"panel_topmost", 1) != 0;
@@ -235,6 +235,15 @@ void Settings::SaveTrainer(const std::string& game, const Trainer& t) const {
 bool RunningUnderWine() {
     HMODULE nt = GetModuleHandleW(L"ntdll.dll");
     return nt && GetProcAddress(nt, "wine_get_version") != nullptr;
+}
+
+// Box64 (Winlator, GameNative, GameHub on Android): x86 code is translated, so trainer patches need the code
+// refresh, and the sound output may belong to one program. On a Linux PC Wine runs the code directly.
+bool RunningUnderBox64() {
+    if (!RunningUnderWine()) return false;
+    wchar_t v[8];
+    return GetEnvironmentVariableW(L"BOX64_DYNAREC", v, 8) > 0 || GetEnvironmentVariableW(L"BOX64_LD_LIBRARY_PATH", v, 8) > 0 ||
+           GetEnvironmentVariableW(L"BOX64_RCFILE", v, 8) > 0 || GetEnvironmentVariableW(L"BOX86_DYNAREC", v, 8) > 0;
 }
 
 void ApplyStartWithWindows(bool on) {

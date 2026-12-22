@@ -1,4 +1,4 @@
-CT.ENGINE 1.12.3
+CT.ENGINE 1.13.0
 المطور: مهند سات لنك
 رابط المشروع: https://github.com/tara44x-code/CT.ENGINE
 
@@ -37,5 +37,8 @@ CT.ENGINE 1.12.3
 - الترينرات تحتاج أزرار Numpad، وهالأجهزة ما بيها كيبورد. البرنامج يضغطها بدالك بدون كيبورد خارجي
 - زر "ضغط" لكل تفعيل باللوحة أو من الدائرة العائمة، والتفعيل التلقائي بعد ما تبدي اللعبة
 - ROG Ally (ويندوز): شغّله مباشرة ويه اللعبة
-- Steam Deck: لازم يشتغل بنفس Proton prefix مال اللعبة، مثلاً: protontricks-launch --appid <رقم اللعبة> CT.ENGINE.exe
-- مجرّب على ويندوز وWinlator وGameNative، وبعده ما تجرّب على هالأجهزة
+- Steam Deck ولينكس: لازم يشتغل بنفس prefix مال اللعبة. استخدم السكربت ct-engine.sh:
+    bash ct-engine.sh --list          (يطلع ألعاب ستيم وأرقامها)
+    bash ct-engine.sh <رقم اللعبة>    (يشغّل البرنامج داخل prefix اللعبة)
+    bash ct-engine.sh --prefix <المسار>  (Lutris أو Heroic أو Wine)
+- مجرّب على ويندوز وWinlator وGameNative، وبعده ما تجرّب على لينكس حاسوب وSteam Deck

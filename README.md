@@ -77,9 +77,25 @@
 
 **ROG Ally (ويندوز):** شغّل `CT.ENGINE.exe` مباشرة ويه اللعبة.
 
-**Steam Deck (Proton):** لازم البرنامج يشتغل **بنفس Proton prefix مال اللعبة** حتى يشوفها. مثلاً بوضع سطح المكتب: `protontricks-launch --appid <رقم اللعبة> CT.ENGINE.exe`.
+**Steam Deck (Proton):** لازم البرنامج يشتغل **بنفس Proton prefix مال اللعبة** حتى يشوفها. السكربت `ct-engine.sh` يسويها بأمر واحد (شوف قسم لينكس تحت).
 
 > البرنامج مجرّب لحد هسه على ويندوز وWinlator وGameNative. على Steam Deck وROG Ally بعده ما تجرّب. إذا جربته دز ملف `CT error.txt`.
+
+## لينكس (Steam/Proton، Steam Deck، Lutris، Heroic)
+
+الألعاب والترينرات بلينكس برامج ويندوز تشتغل عن طريق Wine/Proton. فـ CT.ENGINE لازم يشتغل **بنفس بيئة اللعبة (prefix)** حتى يشوفها ويضغط أزرار الترينر، مثل Winlator بالأندرويد بالضبط. السكربت `ct-engine.sh` (ينزل ويه كل إصدار) يسويها:
+
+```bash
+bash ct-engine.sh --list                 # ألعاب ستيم اللي إلها Proton prefix، ويه أرقامها
+bash ct-engine.sh 570940                 # يشغّل CT.ENGINE داخل prefix لعبة ستيم بهذا الرقم
+bash ct-engine.sh --prefix ~/Games/foo   # أي prefix ثاني (Lutris، Heroic، Bottles، Wine)
+```
+
+- حط `CT.ENGINE.exe` جنب السكربت، أو استخدم `--exe المسار`.
+- إذا `protontricks` منصّب يستخدمه، وإلا يلگه Proton اللعبة بنفسه.
+- على لينكس الحاسوب ما يحتاج «إنعاش كود اللعبة» ولا «التراينر بدون صوت» (هذني لـ Box64 بالأندرويد)، فيكونن مطفيات افتراضياً.
+
+> السكربت مجرّب على تركيبة ستيم وهمية. CT.ENGINE نفسه مجرّب تحت Wine على الأندرويد (Winlator وGameNative)، وبعده ما تجرّب على لينكس حاسوب ولا Steam Deck. إذا جربته دز ملف `CT error.txt`.
 
 ## الميزات
 
@@ -121,6 +137,8 @@ cmake --build build --config Release
 
 Supported now: static and `module+offset` addresses, pointer chains, groups, value types Byte/2/4/8 bytes/Float/Double, freezing and editing, a memory scanner, hotkeys (`Insert`, `Ctrl+F1..F12`), tray icon, themes, Arabic/English UI and update checks. Auto Assembler scripts are listed but not executed yet.
 
-**Handheld PCs (Steam Deck, ROG Ally):** most trainers (FLiNG and others) expect **Numpad** keys, and these devices have no keyboard. CT.ENGINE presses the trainer's keys for you, with **no external keyboard**: a touch **Press** button for each option (in the panel or the mini panel from the floating bubble), **auto presses** after the game starts, the trainer started with the game, and your key list saved per game. ROG Ally (Windows): run `CT.ENGINE.exe` next to the game. Steam Deck (Proton): run it **inside the game's Proton prefix** so it can see the game, e.g. `protontricks-launch --appid <id> CT.ENGINE.exe`. Tested so far on Windows, Winlator and GameNative; not yet on Steam Deck or ROG Ally.
+**Handheld PCs (Steam Deck, ROG Ally):** most trainers (FLiNG and others) expect **Numpad** keys, and these devices have no keyboard. CT.ENGINE presses the trainer's keys for you, with **no external keyboard**: a touch **Press** button for each option (in the panel or the mini panel from the floating bubble), **auto presses** after the game starts, the trainer started with the game, and your key list saved per game. ROG Ally (Windows): run `CT.ENGINE.exe` next to the game. Steam Deck (Proton): run it **inside the game's Proton prefix** so it can see the game, with `ct-engine.sh` (below).
+
+**Linux (Steam/Proton, Steam Deck, Lutris, Heroic):** games and trainers are Windows programs under Wine/Proton, so CT.ENGINE has to run in the game's own prefix. `ct-engine.sh` (shipped with every release) does it: `bash ct-engine.sh --list`, `bash ct-engine.sh <Steam App ID>`, or `bash ct-engine.sh --prefix <path>`. It uses protontricks when installed, otherwise finds the game's Proton itself. The code refresh and trainer mute (needed for Box64 on Android) default to off on a Linux PC. The script is tested against a mock Steam layout; CT.ENGINE itself is tested under Wine on Android, not yet on a Linux PC or Steam Deck. Tested so far on Windows, Winlator and GameNative; not yet on Steam Deck or ROG Ally.
 
 Third-party: [Dear ImGui](https://github.com/ocornut/imgui) (MIT, `third_party/imgui/LICENSE.txt`), DejaVu Sans fonts (`res/DejaVu-LICENSE.txt`).

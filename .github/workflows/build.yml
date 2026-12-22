@@ -142,6 +142,9 @@ jobs:
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item build\bin\CT.ENGINE.exe, build\bin\TestGame.exe, build\bin\TestGame.CT dist\
           Copy-Item docs\README-ar.txt dist\README.txt
+          Copy-Item tools\linux\ct-engine.sh dist\
+          if ((Get-Content -Raw tools\linux\ct-engine.sh) -match "`r") { throw "ct-engine.sh has Windows line endings" }
+          Copy-Item tools\linux\ct-engine.sh ct-engine.sh
           Compress-Archive -Path dist\* -DestinationPath CT.ENGINE-with-TestGame.zip
           Copy-Item build\bin\CT.ENGINE.exe CT.ENGINE.exe
 
@@ -177,4 +180,5 @@ jobs:
           files: |
             CT.ENGINE.exe
             CT.ENGINE-with-TestGame.zip
+            ct-engine.sh
           body_path: docs/RELEASE_NOTES.md
