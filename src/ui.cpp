@@ -22,15 +22,17 @@ std::string LowerAsciiStr(const std::string& s) {
 
 // ---- palette ---------------------------------------------------------------
 ImU32 Hex(unsigned rgb, int a = 255) { return IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, a); }
-const unsigned kBg = 0x0B0D17, kCard = 0x11142A, kCard2 = 0x141830, kBorder = 0x23284A, kText = 0xEEF1FF, kMuted = 0x8B93B8,
+const unsigned kBg = 0x0B0D17, kCard = 0x11142A, kCard2 = 0x141830, kBorder = 0x23284A, kText = 0xEEF1FF, kMuted = 0xB4BCDC,
                kOff = 0x2A2F4D, kGreen = 0x39FF9A, kPink = 0xFF2BD6, kRed = 0xFF5A6E, kNav = 0x090B14;
 const unsigned kAccents[4] = {0x22E6FF, 0xFF2BD6, 0x39FF9A, 0xA970FF};
+const unsigned kSoft = 0xE2E6F8;  // labels on buttons and cards: bright enough to read on a phone
 
 App* A = nullptr;
 float Sc(float v) { return v * A->scale; }
 unsigned Accent() { return kAccents[A->settings.theme & 3]; }
 
-ImVec2 TextSize(ImFont* f, float size, const char* t) { return f->CalcTextSizeA(size, FLT_MAX, 0.0f, t); }
+// every text size goes through the user's text size (Settings > Text size); measuring and drawing agree
+ImVec2 TextSize(ImFont* f, float size, const char* t) { return f->CalcTextSizeA(size * A->TextScale(), FLT_MAX, 0.0f, t); }
 
 // A horizontal lane between l and r; "start" is the reading edge (right in Arabic, left in English).
 struct Lane {
@@ -42,7 +44,7 @@ struct Lane {
 };
 
 void Text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, unsigned rgb, const char* t, int alpha = 255) {
-    dl->AddText(f, Sc(size), p, Hex(rgb, alpha), t);
+    dl->AddText(f, Sc(size) * A->TextScale(), p, Hex(rgb, alpha), t);
 }
 
 // Text placed at `off` from the lane's start edge. Returns its width.
@@ -101,9 +103,17 @@ bool Button(const char* id, ImVec2 p, ImVec2 sz, const char* label, int style = 
         dl->AddRect(p, q, Hex(c, a), Sc(10), 0, Sc(1));
     }
     ImFont* f = A->fontBold;
-    ImVec2 ts = TextSize(f, Sc(13), label);
-    unsigned tc = style == 0 ? 0x07080F : style == 2 ? kRed : 0xC9CEEA;
-    Text(dl, f, 13, ImVec2(p.x + (sz.x - ts.x) * 0.5f, p.y + (sz.y - ts.y) * 0.5f), tc, label, a);
+    float fs = 13;
+    ImVec2 ts = TextSize(f, Sc(fs), label);
+    float room = sz.x - Sc(10);
+    if (ts.x > room) {  // a long label in a big text size: shrink it to the button instead of spilling out
+        fs = std::max(8.0f, fs * room / ts.x);
+        ts = TextSize(f, Sc(fs), label);
+    }
+    unsigned tc = style == 0 ? 0x07080F : style == 2 ? kRed : kSoft;
+    dl->PushClipRect(p, q, true);
+    Text(dl, f, fs, ImVec2(p.x + (sz.x - ts.x) * 0.5f, p.y + (sz.y - ts.y) * 0.5f), tc, label, a);
+    dl->PopClipRect();
     return clicked;
 }
 
@@ -210,7 +220,7 @@ bool IconButton(const char* id, ImVec2 p, float size, void (*icon)(ImDrawList*, 
     dl->AddRectFilled(p, ImVec2(p.x + size, p.y + size), Hex(kCard2, hov ? 255 : 220), Sc(12));
     dl->AddRect(p, ImVec2(p.x + size, p.y + size), Hex(0x262B47), Sc(12), 0, Sc(1));
     float is = size * 0.45f;
-    icon(dl, ImVec2(p.x + (size - is) / 2, p.y + (size - is) / 2), is, Hex(0xC9CEEA));
+    icon(dl, ImVec2(p.x + (size - is) / 2, p.y + (size - is) / 2), is, Hex(kSoft));
     return c;
 }
 
@@ -282,7 +292,7 @@ void DrawNav(float W, float H) {
         const char* t = A->Tr(items[i].ar, items[i].en);
         ImFont* f = sel ? A->fontBold : A->fontRegular;
         ImVec2 ts = TextSize(f, Sc(12), t);
-        dl->AddText(f, Sc(12), ImVec2(x + (cw - ts.x) / 2, y + Sc(40)), c, t);
+        dl->AddText(f, Sc(12) * A->TextScale(), ImVec2(x + (cw - ts.x) / 2, y + Sc(40)), c, t);
     }
 }
 
@@ -448,7 +458,7 @@ void DrawTrainerKeys(ImDrawList* dl, float cw, bool rtl) {
         if (Hit("##tkey", cpos, ImVec2(chW, chH))) A->OpenKeyPicker(-100 - (int)i);
         dl->AddRectFilled(cpos, ImVec2(cpos.x + chW, cpos.y + chH), capturing ? Hex(Accent(), 140) : Hex(0x1A1E38), Sc(7));
         dl->AddRect(cpos, ImVec2(cpos.x + chW, cpos.y + chH), capturing ? Hex(Accent()) : Hex(0x2E3456), Sc(7), 0, Sc(1));
-        Text(dl, A->fontBold, 11, ImVec2(cpos.x + Sc(7), cpos.y + (chH - ts.y) / 2), k.vk ? 0xC9CEEA : kMuted, hk.c_str());
+        Text(dl, A->fontBold, 11, ImVec2(cpos.x + Sc(7), cpos.y + (chH - ts.y) / 2), k.vk ? kSoft : kMuted, hk.c_str());
         used += chW + Sc(8);
         float maxw = in.Width() - used;
         TextStart(dl, in, 0, p.y + Sc(9), A->fontBold, 14, kText, A->Vis(Fit(k.name, A->fontBold, 14, maxw)));
@@ -638,7 +648,7 @@ void DrawCheatList(float W, float y, float h) {
                 dl->AddRectFilled(cpos, ImVec2(cpos.x + chW, cpos.y + chH), Hex(0x1A1E38), Sc(7));
             }
             dl->AddRect(cpos, ImVec2(cpos.x + chW, cpos.y + chH), capturing ? Hex(acc) : Hex(0x2E3456), Sc(7), 0, Sc(1));
-            Text(dl, A->fontBold, 11, ImVec2(cpos.x + Sc(7), cpos.y + (chH - ts.y) / 2), capturing ? kText : e.hotkeyVk ? 0xC9CEEA : kMuted, hk.c_str());
+            Text(dl, A->fontBold, 11, ImVec2(cpos.x + Sc(7), cpos.y + (chH - ts.y) / 2), capturing ? kText : e.hotkeyVk ? kSoft : kMuted, hk.c_str());
             used += chW + Sc(10);
         }
         float maxw = in.Width() - used;
@@ -1073,7 +1083,7 @@ void DrawUpdate(float W, float H) {
     if (notes.empty()) notes = ar ? "ما اكو ملاحظات لهذا الإصدار" : "No notes for this version";
     std::vector<std::string> lines = WrapWords(notes, A->fontRegular, 12.5f, cw - Sc(8));
     ImVec2 o = ImGui::GetCursorScreenPos();
-    for (size_t i = 0; i < lines.size() && i < 60; i++) TextStart(dl, Lane{o.x, o.x + cw, rtl}, 0, o.y + i * Sc(20), A->fontRegular, 12.5f, 0xC9CEEA, A->Vis(lines[i]));
+    for (size_t i = 0; i < lines.size() && i < 60; i++) TextStart(dl, Lane{o.x, o.x + cw, rtl}, 0, o.y + i * Sc(20), A->fontRegular, 12.5f, kSoft, A->Vis(lines[i]));
     ImGui::Dummy(ImVec2(cw, std::min<size_t>(lines.size(), 60) * Sc(20) + Sc(10)));
     ImGui::EndChild();
     // status + buttons
@@ -1196,9 +1206,25 @@ void DrawSettingsScreen(float W, float H) {
             dl->AddCircleFilled(c, Sc(11), Hex(kAccents[i]));
             const char* t = A->Tr(names[i][0], names[i][1]);
             float tw = TextSize(A->fontBold, Sc(11.5f), t).x;
-            Text(dl, A->fontBold, 11.5f, ImVec2(c.x - tw / 2, c.y + Sc(30)), 0xC9CEEA, t);
+            Text(dl, A->fontBold, 11.5f, ImVec2(c.x - tw / 2, c.y + Sc(30)), kSoft, t);
         }
         y += Sc(118) + Sc(12);
+    }
+    // text size
+    {
+        Lane in = section(Sc(96));
+        TextStart(dl, in, 0, y + Sc(12), A->fontBold, 13, kMuted, A->Tr("حجم الخط", "Text size"));
+        const char* names[3][2] = {{"عادي", "Normal"}, {"كبير", "Large"}, {"أكبر", "Larger"}};
+        float gap = Sc(8), bw = (in.Width() - 2 * gap) / 3;
+        for (int i = 0; i < 3; i++) {
+            char id[16];
+            snprintf(id, sizeof(id), "##ts%d", i);
+            if (Button(id, ImVec2(in.Start(i * (bw + gap), bw), y + Sc(42)), ImVec2(bw, Sc(40)), A->Tr(names[i][0], names[i][1]), s.textSize == i ? 0 : 1)) {
+                s.textSize = i;
+                A->settingsDirty = true;
+            }
+        }
+        y += Sc(96) + Sc(12);
     }
     // bubble
     {
@@ -1591,7 +1617,13 @@ void DrawToast(float W, float H) {
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     const char* t = capture ? A->Tr("اضغط الزر اللي تريده  ·  Esc إلغاء  ·  Backspace حذف", "Press the key you want  ·  Esc cancel  ·  Backspace remove")
                             : A->Vis(A->toast);
-    ImVec2 ts = TextSize(A->fontBold, Sc(13), t);
+    float fs = 13;
+    ImVec2 ts = TextSize(A->fontBold, Sc(fs), t);
+    float room = W - Sc(40) - Sc(48);
+    if (ts.x > room) {  // too long for the screen: smaller text, all of it readable
+        fs = std::max(8.0f, fs * room / ts.x);
+        ts = TextSize(A->fontBold, Sc(fs), t);
+    }
     float w = std::min(W - Sc(40), ts.x + Sc(48)), h = Sc(40);
     ImVec2 p((W - w) / 2, H - Sc(kNavH) - h - Sc(12));
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), Hex(kBg, 240), Sc(14));
@@ -1601,7 +1633,7 @@ void DrawToast(float W, float H) {
     dl->AddCircleFilled(ImVec2(dotX, p.y + h / 2), Sc(4), Hex(kGreen));
     float tx = rtl ? p.x + w - Sc(32) - ts.x : p.x + Sc(32);
     dl->PushClipRect(ImVec2(p.x + Sc(8), p.y), ImVec2(p.x + w - Sc(8), p.y + h), true);
-    dl->AddText(A->fontBold, Sc(13), ImVec2(tx, p.y + (h - ts.y) / 2), Hex(kText), t);
+    dl->AddText(A->fontBold, Sc(fs) * A->TextScale(), ImVec2(tx, p.y + (h - ts.y) / 2), Hex(kText), t);
     dl->PopClipRect();
 }
 
@@ -1618,8 +1650,8 @@ void UiApplyStyle(App& a) {
     st.GrabRounding = 8 * a.scale;
     st.GrabMinSize = 18 * a.scale;
     st.PopupRounding = 12 * a.scale;
-    st.ScrollbarSize = 6 * a.scale;
-    st.ScrollbarRounding = 4 * a.scale;
+    st.ScrollbarSize = 16 * a.scale;  // a bar you can drag with a finger, like on Windows
+    st.ScrollbarRounding = 8 * a.scale;
     st.ItemSpacing = ImVec2(8 * a.scale, 0);
     st.FrameBorderSize = 1;
     unsigned acc = kAccents[a.settings.theme & 3];
@@ -1641,9 +1673,9 @@ void UiApplyStyle(App& a) {
     c[ImGuiCol_Header] = v(acc, 0.25f);
     c[ImGuiCol_HeaderHovered] = v(acc, 0.35f);
     c[ImGuiCol_HeaderActive] = v(acc, 0.45f);
-    c[ImGuiCol_ScrollbarBg] = v(kBg, 0);
-    c[ImGuiCol_ScrollbarGrab] = v(kOff);
-    c[ImGuiCol_ScrollbarGrabHovered] = v(acc, 0.6f);
+    c[ImGuiCol_ScrollbarBg] = v(kCard2, 0.95f);         // a visible track
+    c[ImGuiCol_ScrollbarGrab] = v(acc, 0.7f);           // the handle in the theme colour
+    c[ImGuiCol_ScrollbarGrabHovered] = v(acc, 0.9f);
     c[ImGuiCol_ScrollbarGrabActive] = v(acc);
     c[ImGuiCol_TextSelectedBg] = v(acc, 0.35f);
     c[ImGuiCol_NavCursor] = v(acc);
@@ -1660,7 +1692,7 @@ void UiDrawPanel(App& a) {
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImVec2(W, H));
     bool escBack = ImGui::IsKeyPressed(ImGuiKey_Escape) && a.editIndex < 0 && a.editTrainerKey < 0 && a.captureTarget == -2 && !io.WantTextInput;
-    ImGui::PushFont(a.fontRegular, 15 * a.scale);
+    ImGui::PushFont(a.fontRegular, 15 * a.scale * a.TextScale());
     ImGui::Begin("##panel", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground |
                                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1774,7 +1806,7 @@ void UiDrawMini(App& a) {
     bool rtl = a.Rtl();
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImVec2(W, H));
-    ImGui::PushFont(a.fontRegular, 14 * a.scale);
+    ImGui::PushFont(a.fontRegular, 14 * a.scale * a.TextScale());
     ImGui::Begin("##mini", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings |
                                         ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImDrawList* dl = ImGui::GetWindowDrawList();

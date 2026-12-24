@@ -375,6 +375,7 @@ int main(int argc, char** argv) {
             app.logoAspect = (float)lw / lh;
         }
     }
+    if (const char* ts = getenv("CT_PREVIEW_TEXT")) app.settings.textSize = atoi(ts);  // render the screens at another text size
     UiApplyStyle(app);
     std::string err;
     if (ct && !app.LoadCt(ct, err)) printf("CT error: %s\n", err.c_str());
@@ -631,6 +632,35 @@ int main(int argc, char** argv) {
         app.settings.autoInstall = false; app.wantInstall = false; app.updateRequested = false;
         unsetenv("CT_PREVIEW_UPDATE");
         app.updater.Check(); app.toast.clear();
+    }
+    {   // the scrollbar of the cheat list can be dragged with a finger (touch is a mouse in Winlator)
+        app.screen = Screen::Cheats;
+        app.showUpdate = app.showReport = app.browserOpen = app.showProcessPicker = app.keyPickerOpen = false;
+        app.captureTarget = -2; app.editIndex = -1; app.editTrainerKey = -1;
+        click(5, 5);
+        ImGuiWindow* list = nullptr;
+        for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) if (strstr(w->Name, "##list") && w->Active) list = w;
+        expect(list && list->ScrollMax.y > 0 && list->ScrollbarY, "the cheat list shows a scrollbar");
+        if (list) {
+            list->Scroll.y = list->ScrollTarget.y = 0;
+            click(5, 5);
+            ImRect bar = ImGui::GetWindowScrollbarRect(list, ImGuiAxis_Y);
+            float gx = (bar.Min.x + bar.Max.x) / 2 / scale, gy = (bar.Min.y + 30) / scale;  // the handle at the top
+            expect(bar.GetWidth() >= 14 * scale * 0.9f, "the scrollbar is wide enough for a finger");
+            for (int f = 0; f < 12; f++) {  // press on the handle, drag down, let go
+                g_time += 0.05;
+                io.DisplaySize = ImVec2((float)W, (float)H);
+                io.DeltaTime = 0.05f;
+                io.AddMousePosEvent(gx * scale, (gy + (f < 2 ? 0 : std::min(10, f - 2) * 12)) * scale);
+                if (f == 1) io.AddMouseButtonEvent(0, true);
+                if (f == 11) io.AddMouseButtonEvent(0, false);
+                ImGui::NewFrame();
+                UiDrawPanel(app);
+                ImGui::Render();
+                HandleTextures(ImGui::GetDrawData());
+            }
+            expect(list->Scroll.y > list->ScrollMax.y * 0.3f, "dragging the scrollbar down scrolls the list");
+        }
     }
     printf("click tests: %d failure(s)\n", clickFails);
     if (clickFails && getenv("CT_CLICK_TESTS_ONLY")) return 1;

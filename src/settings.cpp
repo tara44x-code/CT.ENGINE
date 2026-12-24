@@ -70,6 +70,7 @@ static void PutStr(const wchar_t* sec, const wchar_t* key, const std::string& v)
 
 void Settings::Load() {
     theme = GetInt(L"theme", 0) & 3;
+    textSize = std::min(2, std::max(0, GetInt(L"text_size", 1)));
     bubbleSize = GetInt(L"bubble_size", 60);
     if (bubbleSize < 40 || bubbleSize > 96) bubbleSize = 60;
     bubbleOpacity = GetInt(L"bubble_opacity", 100);
@@ -114,6 +115,7 @@ void Settings::Load() {
 
 void Settings::Save() const {
     PutInt(L"theme", theme);
+    PutInt(L"text_size", textSize);
     PutInt(L"bubble_size", bubbleSize);
     PutInt(L"bubble_opacity", bubbleOpacity);
     PutInt(L"auto_update", autoUpdate);

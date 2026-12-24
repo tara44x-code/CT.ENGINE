@@ -27,6 +27,7 @@ struct Trainer {
 
 struct Settings {
     int theme = 0;            // 0 cyan, 1 pink, 2 green, 3 purple
+    int textSize = 1;         // 0 normal, 1 large, 2 larger
     int bubbleSize = 60;      // px
     int bubbleOpacity = 100;  // %
     bool autoUpdate = true;

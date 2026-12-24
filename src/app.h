@@ -118,6 +118,7 @@ struct App {
     ImFont* fontRegular = nullptr;
     ImFont* fontBold = nullptr;
     float scale = 1.0f;
+    float TextScale() const { static const float k[3] = {1.0f, 1.15f, 1.3f}; return k[settings.textSize < 0 ? 0 : settings.textSize > 2 ? 2 : settings.textSize]; }
 
     // logic
     bool LoadCt(const std::string& path, std::string& err);
