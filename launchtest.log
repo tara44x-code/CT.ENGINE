@@ -1,0 +1,46 @@
+CT.ENGINE 1.14.0 launch test: D:\a\CT.ENGINE\CT.ENGINE\build\bin\TestGame.exe
+  folder exes: 2
+PASS  game folder scan lists TestGame.exe
+  CT found: D:\a\CT.ENGINE\CT.ENGINE\build\bin\TestGame.CT
+PASS  CT next to the game is found
+PASS  load the CT before the game
+PASS  Money armed before the game starts
+PASS  start the game from CT.ENGINE
+PASS  its CT loaded automatically
+PASS  attached to the started game
+  started path: d:\a\ct.engine\ct.engine\build\bin\testgame.exe
+PASS  process path matches the chosen exe
+PASS  reads Health from the started game
+  Money after start: 4242
+PASS  armed Money applied automatically after start
+  ammo before=30 after=40 sent=1
+PASS  trainer key press reaches the game (Num1 = +10 ammo)
+PASS  sequence waits before pressing
+PASS  nothing pressed during the wait
+  sequence: state=3 done=1/1 ammo 40 -> 50
+PASS  sequence pressed only the auto key
+PASS  each auto key pressed exactly once (+10 ammo, not +20)
+PASS  Num1 is linked to the on-screen 1 while the trainer runs
+  screen key: hook=1 seen=1 translated=1 last=49 ammo 50 -> 60
+PASS  the key translator caught the on-screen 1
+PASS  on-screen 1 pressed the trainer's Num1 (+10 ammo)
+PASS  with screen keys off, 1 stays a normal key
+PASS  report lists the trainer presses
+PASS  Num0 moves before Num1
+PASS  FLiNG template starts with Num0 and Ctrl+Num0
+PASS  screen keys: 0 -> Num0, F1 -> Ctrl+Num1
+PASS  started a program without sound
+  it received WINEDLLOVERRIDES=d3d9=n;winealsa.drv,winepulse.drv,wineoss.drv,winecoreaudio.drv=
+PASS  it receives the sound drivers off, and the old overrides stay
+PASS  started a program normally
+PASS  without the option nothing changes
+  guard: trainer 5040 tied to game 8904
+PASS  guard ties the trainer to the game process
+PASS  the game comes back as a new process
+  guard: game 8904 -> 8404, trainer 5040 -> 668 (old alive=0), tied to 8404
+PASS  the stale trainer was closed and started again
+PASS  the new trainer is tied to the new game process
+PASS  the report shows the trainer restart
+PASS  game added to the library with its CT
+PASS  notices the game closed
+ALL PASSED: 0 failure(s)

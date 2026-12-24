@@ -1,0 +1,44 @@
+CT.ENGINE 1.14.0 self test
+PASS  load CT table
+  entries=7 values=5 scripts=1 hint=TestGame.exe
+PASS  process name guessed from the table
+PASS  find the game process
+PASS  auto attach to the game
+  pid=7660 x64=1
+  [Health] addr=7FF7B41EA000 resolved=1 value=90 
+PASS  resolve and read: Health
+  [Ammo] addr=7FF7B41EA004 resolved=1 value=30 
+PASS  resolve and read: Ammo
+  [Money] addr=7FF7B41EA008 resolved=1 value=500 
+PASS  resolve and read: Money
+  [Speed] addr=7FF7B41EA00C resolved=1 value=1 
+PASS  resolve and read: Speed
+  [Run speed] addr=1D9D938D60C resolved=1 value=2.5 
+PASS  resolve and read: Run speed
+PASS  table has Money
+PASS  write Money = 999999
+PASS  read back Money
+PASS  table has Health
+PASS  freeze Health on
+  health before=86 frozen=100
+PASS  Health stays at 100 while frozen
+  health after unfreeze=96
+PASS  Health drops again after unfreeze
+PASS  table has Run speed (pointer)
+PASS  write Run speed = 5.5 through the pointer
+PASS  read back Run speed
+PASS  script entries stay off (not supported yet)
+  first scan results=2
+PASS  scanner finds Money (first scan)
+  next scan results=2
+PASS  scanner narrows to Money (next scan)
+PASS  scanner unchanged mode
+PASS  float scan finds 5.5
+PASS  CT error report written with findings, table and programs
+PASS  CT error is saved only in the program's folder (not the desktop)
+PASS  settings file is Unicode (UTF-16 BOM)
+  saved and read back: D:\ألعاب\مدرب.exe | صحة لا نهائية
+PASS  Arabic trainer name and folder are kept in the settings file
+PASS  an old UTF-8 settings file is converted and keeps its values
+PASS  new Arabic values are written and read back after the conversion
+ALL PASSED: 0 failure(s)

@@ -1,0 +1,30 @@
+CT.ENGINE 1.14.0 code touch test on D:\a\CT.ENGINE\CT.ENGINE\build\bin\TestGame.exe
+PASS  game started
+PASS  attached
+  game is 64-bit
+PASS  game code copied
+  code: 100 KB at base 0x7FF7B41C0000 in 16 ms 
+PASS  found filler bytes to patch
+PASS  patched 5 bytes from outside (like a trainer)
+PASS  unknown place: not seen before the full scan
+  code   test-on: the trainer changed the game code, 1 places, 5 bytes (full scan, 8 s)
+           exe+0x19A98 (5 bytes) 00 00 00 00 00 -> 90 90 90 90 90
+  code   refresh from inside the game: done 
+PASS  full scan finds the patch and the game rewrites it from inside
+PASS  the place is learned for next time
+PASS  the bytes are unchanged by the touch
+  page protection after: 0x20
+PASS  code page protection restored (not writable)
+  code   test-off: the trainer changed the game code, 1 places, 5 bytes (known place, 0.0 s)
+           exe+0x19A98 (5 bytes) 90 90 90 90 90 -> 00 00 00 00 00
+  code   refresh from inside the game: done 
+PASS  switch off is caught at the known place right away and refreshed
+PASS  the game is still running
+PASS  worker thread copied the game code
+  worker: code watch: copied 100 KB of game code in 0 ms, 0 known places
+  worker: code   worker: the trainer changed the game code, 1 places, 5 bytes (full scan, 8 s)
+  worker:          exe+0x19A98 (5 bytes) 00 00 00 00 00 -> 90 90 90 90 90
+  worker: code   refresh from inside the game: done 
+PASS  worker found and refreshed the patch in the background
+PASS  the game is still running at the end
+ALL PASSED: 0 failure(s)

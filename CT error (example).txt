@@ -1,0 +1,153 @@
+﻿CT.ENGINE - CT error report
+===========================
+version 1.14.0
+
+[findings]
+- The trainer is not running now, so keys go to the game, not to the trainer. Start it with the trainer button
+- Keys reached the running trainer. If it beeped but nothing changed in the game, the trainer most likely does not match this game version (store and update number), or the cheat needs you inside a level, not in a menu
+- 1 cheats are Auto Assembler scripts (not supported yet); the other 5 work
+- No press has reached the bubble so far (the game holds input). Use the shortcut key
+- التراينر مو شغال هسه، فالأزرار تروح للعبة مو للتراينر. شغّله من زر تشغيل التراينر
+- الأزرار وصلت للتراينر وهو شغال. إذا طلع صوت التفعيل بس ما صار شي باللعبة: غالباً نسخة التراينر ما تطابق نسخة اللعبة (ستيم أو غيرها، ورقم التحديث)، أو التفعيل يحتاج تكون داخل المرحلة مو بالقائمة
+- 1 من التفعيلات سكربتات Auto Assembler وما تشتغل بعد. الباقي (5) يشتغل
+- ما وصل أي ضغط للدائرة لحد الآن (اللعبة ماسكة اللمس). استخدم زر الاختصار
+
+[system]
+os=Windows
+drawing=- dpi=1.00 scale=1.00 mode=hidden bubble_hidden=0 square_bubble=0
+screen=1024x768 work=0,0-1024,720 window=0,0-0,0
+foreground="D:\a\CT.ENGINE\CT.ENGINE\build\bin\TestGame.exe" class=CASCADIA_HOSTING_WINDOW_CLASS pid=2464 rect=44,52-1088,687 ours=0
+settings: tray=1(added 0) focus_mini=1 browser=1 renderer=0 topmost=1 bubble=60 opacity=100
+input: bubble_messages=0 bubble_polled_presses=0 polled_taps=0 mini_opened=0
+shortcuts:
+
+[events]
+22:58:05 sent key Num1 (2 events)
+22:58:13 sent key Num1 (2 events)
+22:58:17 sent key Num1 (2 events)
+
+[log]
+
+[game]
+attached=1 exe=TestGame.exe pid=8404 x64=1 alive=1
+launched=D:\a\CT.ENGINE\CT.ENGINE\build\bin\TestGame.exe pid=8404 exited=0 exit_code=0 (0x0)
+
+[ct table]
+loaded=1 file=D:\a\CT.ENGINE\CT.ENGINE\build\bin\TestGame.CT
+process_hint=TestGame.exe values=5 scripts=1 entries=7
+#0 id=0 depth=0 type=4 Bytes desc="Health" addr="TestGame.exe+2A000" offsets=[] resolved=1 at=7FF7B41EA000 value=98 err= active=0 set=100
+#1 id=1 depth=0 type=4 Bytes desc="Ammo" addr="TestGame.exe+2A004" offsets=[] resolved=1 at=7FF7B41EA004 value=30 err= active=0 set=99
+#2 id=2 depth=0 type=4 Bytes desc="Money" addr="TestGame.exe+2A008" offsets=[] resolved=1 at=7FF7B41EA008 value=4242 err= active=1 set=4242
+#3 id=3 depth=0 type=Float desc="Speed" addr="TestGame.exe+2A00C" offsets=[] resolved=1 at=7FF7B41EA00C value=1 err= active=0 set=2
+#4 id=4 depth=0 type=Group desc="Player" addr="" offsets=[]
+#5 id=5 depth=1 type=Float desc="Run speed" addr="TestGame.exe+2A010" offsets=[C 10 ] resolved=1 at=241942E897C value=2.5 err= active=0 set=5
+#6 id=6 depth=0 type=Auto Assembler Script desc="God mode (script)" addr="" offsets=[]
+   uses: 
+   ----- script -----
+[ENABLE]
+// scripts are shown but not executed by CT.ENGINE yet
+[DISABLE]
+
+   ------------------
+
+[trainer]
+path=D:\a\CT.ENGINE\CT.ENGINE\build\bin\FakeTrainer.exe running=0 mute=0 started_by_us=0 auto_start=1 auto_seq=0 screen_keys=1 seq=0 done=1/1 delay=50 gap=1
+screen keys: hook=1 keys_seen=2 translated=1 last_key=1
+code watch: ready=0 baseline=0 KB base=0x0 known_places=0 changes_found=0 no_change=0 refresh=0 done=0 failed=0 bits=64
+emulator settings:
+  (none visible)
+presses and events (newest last):
+  2.1s  event   trainer up, pid 8904, game pid 8904
+  8.3s  auto    Num1        "Ammo +10"  now=on sent=1 trainer_running=1 game=TestGame.exe front="D:\a\CT.ENGINE\CT.ENGINE\build\bin\TestGame.exe (pid 2464)"
+  12.2s  screen  Num1        "Ammo +10"  now=on sent=1 trainer_running=1 game=TestGame.exe front="D:\a\CT.ENGINE\CT.ENGINE\build\bin\TestGame.exe (pid 2464)"
+  14.3s  event   trainer closed (pid 8904)
+  15.1s  event   trainer up, pid 5040, game pid 8904
+  15.6s  event   game closed
+  16.2s  event   game process 8904 -> 8404 (TestGame.exe)
+  16.2s  event   game restarted (8904 -> 8404): restarting the trainer 5040
+
+[running programs]
+  9204  svchost.exe  C:\Windows\System32\svchost.exe
+  9108  svchost.exe  C:\Windows\System32\svchost.exe
+  9100  UserOOBEBroker.exe  C:\Windows\System32\oobe\UserOOBEBroker.exe
+  8576  ctfmon.exe  C:\Windows\System32\ctfmon.exe
+  8404  TestGame.exe  D:\a\CT.ENGINE\CT.ENGINE\build\bin\TestGame.exe
+  8120  smartscreen.exe  C:\Windows\System32\smartscreen.exe
+  8048  OpenConsole.exe  C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.23.20211.0_x64__8wekyb3d8bbwe\OpenConsole.exe
+  7872  svchost.exe  C:\Windows\System32\svchost.exe
+  7840  svchost.exe  C:\Windows\System32\svchost.exe
+  7720  svchost.exe  C:\Windows\System32\svchost.exe
+  7668  ShellHost.exe  C:\Windows\System32\ShellHost.exe
+  7628  explorer.exe  C:\Windows\explorer.exe
+  7428  taskhostw.exe  C:\Windows\System32\taskhostw.exe
+  7356  svchost.exe  C:\Windows\System32\svchost.exe
+  7272  svchost.exe  C:\Windows\System32\svchost.exe
+  7216  sihost.exe  C:\Windows\System32\sihost.exe
+  7208  svchost.exe  C:\Windows\System32\svchost.exe
+  7172  taskhostw.exe  C:\Windows\System32\taskhostw.exe
+  7156  MSBuild.exe  C:\Program Files\Microsoft Visual Studio\18\Enterprise\MSBuild\Current\Bin\amd64\MSBuild.exe
+  7112  winlogon.exe  C:\Windows\System32\winlogon.exe
+  7012  conhost.exe  C:\Windows\System32\conhost.exe
+  7004  WaSecAgentProv.exe  C:\WindowsAzure\SecAgent\WaSecAgentProv.exe
+  6936  svchost.exe  C:\Windows\System32\svchost.exe
+  6860  conhost.exe  C:\Windows\System32\conhost.exe
+  6852  csrss.exe  C:\Windows\System32\csrss.exe
+  6828  svchost.exe  C:\Windows\System32\svchost.exe
+  6544  svchost.exe  C:\Windows\System32\svchost.exe
+  6456  svchost.exe  C:\Windows\System32\svchost.exe
+  6436  SecurityHealthService.exe  C:\Windows\System32\SecurityHealthService.exe
+  6384  RuntimeBroker.exe  C:\Windows\System32\RuntimeBroker.exe
+  6344  WmiPrvSE.exe  C:\Windows\System32\wbem\WmiPrvSE.exe
+  6288  AzureArcSysTray.exe  C:\Windows\AzureArcSetup\Systray\AzureArcSysTray.exe
+  6280  svchost.exe  C:\Windows\System32\svchost.exe
+  6228  svchost.exe  C:\Windows\System32\svchost.exe
+  6040  fontdrvhost.exe  C:\Windows\System32\fontdrvhost.exe
+  5732  taskhostw.exe  C:\Windows\System32\taskhostw.exe
+  5676  conhost.exe  C:\Windows\System32\conhost.exe
+  5636  Runner.Listener.exe  C:\actions-runner\cached\2.338.2\bin\Runner.Listener.exe
+  5584  OpenConsole.exe  C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.23.20211.0_x64__8wekyb3d8bbwe\OpenConsole.exe
+  5572  svchost.exe  C:\Windows\System32\svchost.exe
+  5468  dwm.exe  C:\Windows\System32\dwm.exe
+  5408  provjobd.exe117093576  C:\Users\RUNNER~1\AppData\Local\Temp\provjobd.exe117093576
+  5364  msdtc.exe  C:\Windows\System32\msdtc.exe
+  5344  vmcompute.exe  C:\Windows\System32\vmcompute.exe
+  5288  svchost.exe  C:\Windows\System32\svchost.exe
+  5224  DefenderAiPlatformHost.exe  C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26100.4-0\DefenderAiPlatformHost.exe
+  5096  SMSvcHost.exe  C:\Windows\Microsoft.NET\Framework64\v4.0.30319\SMSvcHost.exe
+  5048  SearchHost.exe  C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe
+  4960  StartMenuExperienceHost.exe  C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe
+  4472  pwsh.exe  C:\Program Files\PowerShell\7\pwsh.exe
+  4420  vctip.exe  C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Tools\MSVC\14.52.37025\bin\Hostx64\x64\vctip.exe
+  4340  svchost.exe  C:\Windows\System32\svchost.exe
+  4336  svchost.exe  C:\Windows\System32\svchost.exe
+  4148  MSBuild.exe  C:\Program Files\Microsoft Visual Studio\18\Enterprise\MSBuild\Current\Bin\amd64\MSBuild.exe
+  4084  svchost.exe  C:\Windows\System32\svchost.exe
+  4052  svchost.exe  C:\Windows\System32\svchost.exe
+  4024  svchost.exe  C:\Windows\System32\svchost.exe
+  4000  mqsvc.exe  C:\Windows\System32\mqsvc.exe
+  3992  svchost.exe  C:\Windows\System32\svchost.exe
+  3872  SMSvcHost.exe  C:\Windows\Microsoft.NET\Framework64\v4.0.30319\SMSvcHost.exe
+  3860  MpDefenderCoreService.exe  C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26100.4-0\MpDefenderCoreService.exe
+  3852  sshd.exe  C:\Windows\System32\OpenSSH\sshd.exe
+  3836  sqlwriter.exe  C:\Program Files\Microsoft SQL Server\90\Shared\sqlwriter.exe
+  3828  wslservice.exe  C:\Program Files\WSL\wslservice.exe
+  3820  WaAppAgent.exe  C:\WindowsAzure\GuestAgent_2.7.41491.1243_2026-12-13_210341\WaAppAgent.exe
+  3812  MsMpEng.exe  C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26100.4-0\MsMpEng.exe
+  3804  svchost.exe  C:\Windows\System32\svchost.exe
+  3796  svchost.exe  C:\Windows\System32\svchost.exe
+  3780  svchost.exe  C:\Windows\System32\svchost.exe
+  3772  svchost.exe  C:\Windows\System32\svchost.exe
+  3764  svchost.exe  C:\Windows\System32\svchost.exe
+  3756  svchost.exe  C:\Windows\System32\svchost.exe
+  3748  svchost.exe  C:\Windows\System32\svchost.exe
+  3740  WindowsAzureGuestAgent.exe  C:\WindowsAzure\GuestAgent_2.7.41491.1243_2026-12-13_210341\WindowsAzureGuestAgent.exe
+  3672  svchost.exe  C:\Windows\System32\svchost.exe
+  3656  ServiceFabricLocalClusterManager.exe  C:\Program Files\Microsoft SDKs\Service Fabric\Tools\ServiceFabricLocalClusterManager\ServiceFabricLocalClusterManager.exe
+  3556  svchost.exe  C:\Windows\System32\svchost.exe
+  3548  hosted-compute-agent  C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+  3512  svchost.exe  C:\Windows\System32\svchost.exe
+  3504  svchost.exe  C:\Windows\System32\svchost.exe
+  3496  svchost.exe  C:\Windows\System32\svchost.exe
+
+[library]
+D:\a\CT.ENGINE\CT.ENGINE\build\bin\TestGame.exe  |  D:\a\CT.ENGINE\CT.ENGINE\build\bin\TestGame.CT

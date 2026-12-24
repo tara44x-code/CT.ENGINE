@@ -1,0 +1,15 @@
+CT.ENGINE 1.14.0 update test in D:\a\CT.ENGINE\CT.ENGINE\upd
+PASS  own file version matches the program version
+  newest release: v1.13.0 state=2 
+PASS  update check reads the releases
+  notes: 900 chars
+  download state=6 progress=1.00 
+PASS  release exe downloaded and verified (size, sha256, version)
+PASS  swap: the running exe is replaced
+  after swap: CT.ENGINE.exe=1.13.0 CT.ENGINE.old.exe=1.14.0
+PASS  CT.ENGINE.exe is now the downloaded version
+PASS  the previous version is kept for a rollback
+PASS  roll back
+  after rollback: CT.ENGINE.exe=1.14.0 old_left=0
+PASS  rollback restores this version
+ALL PASSED: 0 failure(s)
